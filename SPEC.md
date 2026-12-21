@@ -142,6 +142,7 @@ A bottom sheet that shows:
 - Tapping a row behaves differently by status:
   - **In progress:** opens the puzzle and resumes it.
   - **Solved:** opens a read-only view of the solved board, with a **"Replay"** button that restarts it from empty. A replay does not change the original solve time or stats.
+- Rows are built in chunks of 30 while scrolling, so the archive opens equally fast with thousands of puzzles.
 - A delete button removes an entry from the archive, after confirmation.
 - A filter at the top limits the list by size: All / 7 / 9 / 11.
 
@@ -156,7 +157,7 @@ Shown **per size**, using a size tabs control (default: the current size).
 | Average time | mean of all solve times |
 | Perfect games | count of solves with moves = ideal (§2.12) |
 | Points | sum of points earned at this size |
-| Recent times | small bar chart of the last 14 solve times |
+| Recent times | small bar chart of the last 14 solve times; tapping a bar opens that puzzle in its read-only solved view |
 
 Above the tiles, the total points over all sizes is shown.
 
@@ -188,6 +189,11 @@ There is no streak. There is also a "Reset all data" option, which asks for conf
   - its elapsed time,
   - the selected size.
 - Closing and reopening the app restores exactly where the user left off.
+- Puzzles live in **IndexedDB**, one record each, so the archive can grow to many thousands and a move only rewrites one record.
+- Changes are first written to a small **journal** in localStorage (synchronous), which is removed once the database write is done. If the app is killed in between, the next start applies the journal.
+- **Migration:** saves from before IndexedDB (localStorage `arukone:save`) are copied over on the first start and read back to check. The old copy is deleted on the start after that. An interrupted migration simply runs again.
+- If IndexedDB is unavailable, the app saves to localStorage and merges those games back later.
+- If progress can't be saved, or the archive can't be opened, the status pill shows a yellow warning.
 
 ### 2.11 Installable app (PWA) and offline play
 - The app can be installed to the home screen (iOS Safari "Add to Home Screen", Android Chrome install prompt).
@@ -207,7 +213,7 @@ There is no streak. There is also a "Reset all data" option, which asks for conf
 | Board rendering | **SVG** | Crisp at any zoom; round caps and joins for free; trivial for ≤ 121 cells |
 | Background work | **Web Worker** for generation | Keeps the UI responsive |
 | Offline / PWA | **vite-plugin-pwa** (Workbox) + web app manifest | Service worker precaches all assets |
-| Storage | **localStorage** (JSON, versioned schema) | Data is small; can migrate to IndexedDB if needed |
+| Storage | **IndexedDB** (one record per puzzle), localStorage only as journal and fallback (§2.10) | localStorage is limited to about 5 MB, which a few thousand puzzles exceed |
 | Tests | **Vitest** | Unit tests for rules, solver, generator and gestures |
 | Dev environment | **Docker + Docker Compose** | All tooling runs in containers (§3.2) |
 | Hosting | Any static host (GitHub Pages / Netlify / Vercel) | No backend needed |
@@ -254,7 +260,9 @@ src/
     screens/ game.ts, archive.ts, stats.ts, results.ts
     styles.css
   storage/
-    store.ts         // load/save, schema versioning
+    store.ts         // save format, stats
+    save.ts          // load, migrate, journal, Saver
+    idb.ts           // IndexedDB backend
   main.ts
 public/
   icons/, manifest.webmanifest
@@ -281,6 +289,7 @@ interface Progress {
   perfect?: boolean;                 // set on solve
   points?: number;                   // set on solve
 }
+// In memory. On disk: puzzles + progress as one record per puzzle, the rest as one "meta" record.
 interface SaveFile {
   version: 1;
   current?: string;                  // puzzleId on the game screen

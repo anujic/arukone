@@ -66,7 +66,7 @@ On iPhone: open the URL in Safari → Share → **Add to Home Screen**. The inst
 | Drawing logic | `src/game/board.ts` |
 | UI | `src/ui/` (vanilla TypeScript, SVG board, no framework) |
 | Background generation | `src/worker/generator.worker.ts`, `src/game/source.ts` |
-| Storage | `src/storage/store.ts` (localStorage) |
+| Storage | `src/storage/` (IndexedDB, with a small localStorage journal) |
 
 Every puzzle is deterministic from `(size, seed)`, so the archive stores only the seed and your progress.
 

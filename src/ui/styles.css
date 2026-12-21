@@ -101,6 +101,7 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   flex: none;
 }
 .status.muted { color: var(--muted); background: transparent; }
+.status.warning { color: #000; background: #f2c94c; }
 .status:empty { visibility: hidden; }
 
 .spinner {
@@ -243,6 +244,7 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   text-align: left;
   min-width: 0;
 }
+.list-more { height: 1px; }
 .thumb { width: 56px; height: 56px; flex: none; overflow: visible; }
 .row-title { font-weight: 600; font-size: 15px; }
 .row-sub { color: var(--muted); font-size: 13px; margin-top: 3px; }
@@ -267,14 +269,15 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .chart { padding: 0 16px; flex: 1; min-height: 0; }
 .bars {
   display: flex;
-  align-items: flex-end;
-  gap: 4px;
   height: 120px;
   background: var(--surface);
   border-radius: 14px;
-  padding: 12px;
+  padding: 0 10px;
 }
-.bar { flex: 0 0 calc((100% - 13 * 4px) / 14); background: #5b6b7a; border-radius: 3px 3px 0 0; }
+/* The whole column is tappable, not just the bar. */
+.bar-btn { flex: 0 0 calc(100% / 14); display: flex; align-items: flex-end; padding: 12px 2px; }
+.bar { width: 100%; background: #5b6b7a; border-radius: 3px 3px 0 0; }
+.bar-btn:active .bar { filter: brightness(1.5); }
 .bar.best { background: var(--accent); }
 .bars-caption { color: var(--muted); font-size: 12px; margin-top: 6px; }
 
