@@ -302,6 +302,9 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 }
 .open .sheet { transform: none; }
 .grabber { width: 36px; height: 5px; border-radius: 3px; background: #444; margin: 0 auto 14px; }
+.sheet:focus { outline: none; }
+.sheet-title { font-size: 20px; font-weight: 700; }
+.sheet-text { color: var(--muted); font-size: 14px; line-height: 1.4; margin: 8px 24px 6px; }
 .sheet-time { font-size: 44px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .badge {
   display: inline-block;
