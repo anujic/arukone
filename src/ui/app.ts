@@ -31,6 +31,8 @@ interface Gesture {
 }
 
 const TAP_SLOP_PX = 8;
+/** The confirm sheet ignores clicks for this long, so a double tap cannot answer it. */
+const CONFIRM_GUARD_MS = 400;
 const SOLVED_MSG = 'All pairs correctly connected. Fantastic!';
 const PERFECT_MSG = 'Perfect game! Every pair in one move.';
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
@@ -91,6 +93,8 @@ export class App {
   private archiveEl!: HTMLElement;
   private statsEl!: HTMLElement;
   private sheetEl: HTMLElement | null = null;
+  /** The "start a new puzzle?" sheet is open (timer paused). */
+  private confirming = false;
 
   constructor(private readonly root: HTMLElement) {
     this.buildGame();
@@ -143,7 +147,7 @@ export class App {
 
     const foot = h('footer', 'actions');
     this.newBtn = h('button', 'pill', 'New puzzle');
-    this.newBtn.onclick = () => void this.newPuzzle();
+    this.newBtn.onclick = () => this.requestNewPuzzle();
     const row = h('div', 'pill-row');
     this.resultsBtn = h('button', 'pill', 'Show results');
     this.resultsBtn.onclick = () => this.showResults();
@@ -289,6 +293,12 @@ export class App {
     this.updateChrome();
   }
 
+  /** "New puzzle" button: asks first unless the puzzle on screen is finished. */
+  private requestNewPuzzle() {
+    if (this.puzzle && (this.mode === 'play' || this.mode === 'replay')) this.showConfirmNew();
+    else void this.newPuzzle();
+  }
+
   private generating = false;
 
   private async newPuzzle() {
@@ -349,6 +359,7 @@ export class App {
   }
 
   private resumeTimer() {
+    if (this.confirming) return;
     if (!document.hidden && this.screen === 'game' && (this.mode === 'play' || this.mode === 'replay')) this.timer.start();
   }
 
@@ -651,11 +662,7 @@ export class App {
     const perfect = isPerfect(moves, p.pairs.length);
     const score = isReplay ? undefined : scoreFor(p.size, time, perfect);
 
-    const back = h('div', 'sheet-backdrop');
-    back.onclick = (e) => e.target === back && this.closeSheet();
-    const sheet = h('div', 'sheet');
-    sheet.setAttribute('role', 'dialog');
-    sheet.append(h('div', 'grabber'));
+    const sheet = this.createSheet();
     sheet.append(h('div', 'sheet-time', formatTime(time)));
     const badges = h('div', 'badges');
     if (perfect) badges.append(h('div', 'badge perfect', '★ Perfect game'));
@@ -693,14 +700,82 @@ export class App {
     close.onclick = () => this.closeSheet();
     actions.append(next, close);
     sheet.append(actions);
+    this.openSheet(sheet);
+  }
+
+  // ---------------------------------------------------------------- confirm sheet
+
+  private showConfirmNew() {
+    const p = this.puzzle;
+    if (!p) return;
+    this.closeSheet();
+    this.confirming = true;
+    this.timer.pause();
+    this.persist();
+    const size = this.data.selectedSize;
+    const sheet = this.createSheet();
+    sheet.setAttribute('aria-label', 'Start a new puzzle?');
+    sheet.append(h('div', 'sheet-title', 'Start a new puzzle?'));
+    sheet.append(
+      h(
+        'p',
+        'sheet-text',
+        this.mode === 'replay'
+          ? `Your replay of puzzle #${p.number} isn’t finished and will be lost.`
+          : `Puzzle #${p.number} isn’t finished. It stays in the archive, so you can continue it later.`,
+      ),
+    );
+    const actions = h('div', 'actions');
+    const keep = h('button', 'pill primary', 'Keep playing');
+    keep.onclick = () => this.dismissSheet();
+    const next = h('button', 'pill', `New ${size}×${size} puzzle`);
+    next.onclick = () => void this.newPuzzle();
+    actions.append(keep, next);
+    sheet.append(actions);
+    const back = this.openSheet(sheet);
+    const openedAt = performance.now();
+    back.addEventListener(
+      'click',
+      (e) => {
+        if (performance.now() - openedAt < CONFIRM_GUARD_MS) e.stopImmediatePropagation();
+      },
+      true,
+    );
+    sheet.tabIndex = -1;
+    sheet.focus({ preventScroll: true });
+  }
+
+  // ---------------------------------------------------------------- sheets
+
+  private createSheet(): HTMLElement {
+    const sheet = h('div', 'sheet');
+    sheet.setAttribute('role', 'dialog');
+    sheet.append(h('div', 'grabber'));
+    return sheet;
+  }
+
+  /** Slide the sheet in over a backdrop; tapping the backdrop dismisses it. */
+  private openSheet(sheet: HTMLElement): HTMLElement {
+    const back = h('div', 'sheet-backdrop');
+    back.addEventListener('click', (e) => {
+      if (e.target === back) this.dismissSheet();
+    });
     back.append(sheet);
     this.root.append(back);
     this.sheetEl = back;
     requestAnimationFrame(() => back.classList.add('open'));
+    return back;
   }
 
   private closeSheet() {
     this.sheetEl?.remove();
     this.sheetEl = null;
+    this.confirming = false;
+  }
+
+  /** Close the sheet and go on playing (if the game is still running). */
+  private dismissSheet() {
+    this.closeSheet();
+    this.resumeTimer();
   }
 }

@@ -50,8 +50,9 @@ What this means:
 ### 2.1 Screens
 1. **Game screen** (main screen, opens on launch)
 2. **Results sheet** (after a solve, or from the "Show results" button)
-3. **Archive screen**
-4. **Stats screen**
+3. **Confirmation sheet** (when "New puzzle" is pressed during an unfinished game, §2.13)
+4. **Archive screen**
+5. **Stats screen**
 
 There is no help screen.
 
@@ -67,7 +68,7 @@ There is no help screen.
   - It does not change the puzzle currently being played.
   - The chosen size is remembered.
 - **Footer buttons:** full-width, outlined, pill-shaped:
-  - **"New puzzle"**: generates a new puzzle at the selected size. If the current puzzle is in progress, it is saved to the archive first and can be resumed later.
+  - **"New puzzle"**: generates a new puzzle at the selected size. If the current puzzle is unfinished, the app asks first (§2.13).
   - **"Show results"**: opens the results sheet. Enabled only once the puzzle is solved.
 
 ### 2.3 Visual style
@@ -170,6 +171,14 @@ There is no streak. There is also a "Reset all data" option, which asks for conf
   - `base` and `par` per size: 7×7 → 100 / 1:00, 9×9 → 200 / 2:00, 11×11 → 300 / 4:00.
   - `speed = base × max(0, 1 − time / (2 × par))`: the full base at 0:00, half at par, nothing at 2 × par.
   - `total = (base + speed) × 1.5` for a perfect game, otherwise `base + speed`.
+
+### 2.13 Confirming a new puzzle
+- Pressing "New puzzle" while the current puzzle or replay is unfinished, even if nothing is drawn yet, opens a bottom sheet: "Start a new puzzle?". This also stops a double press from creating two puzzles.
+- It says what happens to the current game: a puzzle stays in the archive and can be continued later; an unfinished replay is lost.
+- Buttons: **"Keep playing"** (primary) and **"New 9×9 puzzle"** (names the selected size). Tapping outside the sheet also keeps playing.
+- The timer is paused while the sheet is open.
+- The sheet ignores taps for its first 0.4 s, so a fast double tap cannot answer it by accident.
+- After a solve, "New puzzle" starts right away without asking.
 
 ### 2.10 Persistence
 - All data stays on the device: no accounts, no backend.
