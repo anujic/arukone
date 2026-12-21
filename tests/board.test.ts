@@ -51,15 +51,42 @@ describe('Board gestures', () => {
     expect(b.paths[0]).toEqual([0]);
   });
 
-  it('is blocked by another path and does not change it', () => {
+  it('is blocked by a connected path and does not change it', () => {
     const b = new Board(puzzle);
     b.start(3);
-    b.moveTo(4);
+    b.moveTo(5);
     b.end();
     b.start(0);
     b.moveTo(1);
     expect(b.moveTo(4)).toBe('none');
     expect(b.paths[0]).toEqual([0, 1]);
+    expect(b.paths[1]).toEqual([3, 4, 5]);
+    expect(b.takeDiscarded()).toEqual([]);
+  });
+
+  it('drawing another path drops the unfinished one and may use its cells', () => {
+    const b = new Board(puzzle);
+    b.start(3);
+    b.moveTo(4);
+    b.end();
+    b.start(0);
+    expect(b.paths[1]).toEqual([3, 4]); // pressing a letter alone drops nothing
+    b.moveTo(1);
+    expect(b.paths[1]).toEqual([]);
+    expect(b.takeDiscarded()).toEqual([{ pair: 1, path: [3, 4], to: 0 }]);
+    expect(b.takeDiscarded()).toEqual([]);
+    expect(b.moveTo(4)).toBe('changed');
+    expect(b.paths[0]).toEqual([0, 1, 4]);
+  });
+
+  it('keeps the unfinished path when the new stroke is blocked or only a tap', () => {
+    const b = new Board(puzzle);
+    b.start(3);
+    b.moveTo(4);
+    b.end();
+    b.start(0);
+    expect(b.moveTo(3)).toBe('none'); // foreign letter
+    b.end();
     expect(b.paths[1]).toEqual([3, 4]);
   });
 
@@ -97,12 +124,85 @@ describe('Board gestures', () => {
     b.start(0);
     b.moveTo(1);
     b.end();
-    expect(b.continueFrom(0)).toBe(false); // the letter end is not a loose end
-    expect(b.continueFrom(1)).toBe(true);
+    expect(b.press(1)).toBe('drawing');
+    expect(b.takeDiscarded()).toEqual([]);
     expect(b.moveTo(2)).toBe('connected');
     b.end();
     expect(b.paths[0]).toEqual([0, 1, 2]);
-    expect(b.continueFrom(2)).toBe(false); // connected paths have no loose end
+    expect(b.press(1)).toBe('none'); // connected paths cannot be picked up in the middle
+  });
+
+  /** A: 0 → 1 → 4, unfinished. */
+  const unfinished = () => {
+    const b = new Board(puzzle);
+    b.start(0);
+    b.moveTo(1);
+    b.moveTo(4);
+    b.end();
+    return b;
+  };
+
+  it('pressing an unfinished path cuts it back to that cell and draws on from there', () => {
+    const b = unfinished();
+    expect(b.press(1)).toBe('drawing');
+    expect(b.paths[0]).toEqual([0, 1]);
+    expect(b.takeDiscarded()).toEqual([{ pair: 0, path: [0, 1, 4], to: 1 }]);
+    expect(b.moveTo(2)).toBe('connected');
+  });
+
+  it('pressing its start letter retracts all of it', () => {
+    const b = unfinished();
+    b.press(0);
+    b.end();
+    expect(b.paths[0]).toEqual([]);
+    expect(b.takeDiscarded()).toEqual([{ pair: 0, path: [0, 1, 4], to: 0 }]);
+  });
+
+  it('pressing a free cell next to the loose end steps into it', () => {
+    const b = unfinished();
+    expect(b.press(7)).toBe('drawing');
+    b.end();
+    expect(b.paths[0]).toEqual([0, 1, 4, 7]);
+  });
+
+  it('pressing the partner letter next to the loose end connects', () => {
+    const b = new Board(puzzle);
+    b.start(0);
+    b.moveTo(1);
+    b.end();
+    expect(b.press(2)).toBe('connected');
+    expect(b.paths[0]).toEqual([0, 1, 2]);
+  });
+
+  it('pressing a foreign letter next to the loose end starts that pair instead', () => {
+    const b = unfinished();
+    expect(b.press(5)).toBe('drawing');
+    expect(b.drawing).toBe(1);
+    expect(b.paths[0]).toEqual([0, 1, 4]); // still there until B is really drawn
+  });
+
+  it('tapping a free cell out of reach drops the unfinished path, connected ones stay', () => {
+    const b = new Board(puzzle);
+    b.start(3);
+    b.moveTo(5);
+    b.end();
+    b.start(0);
+    b.moveTo(1);
+    b.end();
+    expect(b.press(7)).toBe('none');
+    b.tap(7);
+    expect(b.paths).toEqual([[], [3, 4, 5], []]);
+    expect(b.takeDiscarded()).toEqual([{ pair: 0, path: [0, 1], to: 0 }]);
+  });
+
+  it('tapping a connected path clears only that path', () => {
+    const b = new Board(puzzle);
+    b.start(3);
+    b.moveTo(5);
+    b.end();
+    expect(b.press(4)).toBe('none');
+    b.tap(4);
+    expect(b.paths[1]).toEqual([]);
   });
 
   it('continuing can also retract back toward the start', () => {
@@ -111,7 +211,7 @@ describe('Board gestures', () => {
     b.moveTo(1);
     b.moveTo(4);
     b.end();
-    b.continueFrom(4);
+    b.press(4);
     b.moveTo(1);
     b.end();
     expect(b.paths[0]).toEqual([0, 1]);
@@ -130,16 +230,15 @@ describe('Move counting', () => {
   /** One gesture the way the app does it. */
   const stroke = (b: Board, from: number, ...to: number[]) => {
     b.beginMove();
-    if (!b.start(from)) b.continueFrom(from);
+    b.press(from);
     for (const c of to) b.moveTo(c);
     b.end();
     return b.commitMove();
   };
   const tap = (b: Board, c: number) => {
     b.beginMove();
-    const p = b.ownerOf(c);
-    if (b.start(c)) b.end();
-    b.clearPath(p);
+    if (b.press(c) === 'none') b.tap(c);
+    b.end();
     return b.commitMove();
   };
 

@@ -77,6 +77,10 @@ There is no help screen.
   - Stroke in the pair colour, about 60% of the cell width, drawn through cell centres.
   - Round line caps and joins.
   - Drawn underneath the endpoint circles.
+  - **Not connected yet:** the path is see-through (60% opacity) and has a white-ringed dot on its loose end. Once connected, it is fully opaque.
+- **Path animations** (`src/ui/fx.ts`; skipped when the system asks for reduced motion):
+  - **Connect:** a bubble in the pair colour runs along the path from the start letter to the end letter (0.3–0.75 s).
+  - **Retract:** an unfinished path that is dropped or cut back (§2.4) retraces its steps to its start letter or to the pressed cell (0.15–0.45 s). Its cells are free immediately; the animation never blocks drawing.
 - **Palette:** 16+ distinct colours similar to NZZ: tan, slate-lavender, green, orange, teal, periwinkle, deep navy, yellow, steel blue, magenta, cream, emerald and so on. 11 × 11 boards need up to about 16 pairs.
 - **Solve animation:** a short highlight on the board, the status message changes, and the timer stops.
 
@@ -87,11 +91,14 @@ There is no help screen.
 | Drag onto an adjacent **free** cell | Extends the path into that cell. |
 | Drag back onto the previous cell | Retracts the path by one cell (backtracking). Dragging back further retracts further. |
 | Drag onto the matching letter | Completes the path. Further movement is ignored until the finger lifts. |
-| Drag onto a cell used by **another path** | **Blocked.** The current path does not enter the cell, and the other path is not changed. |
+| Drag onto a cell used by another **connected** path | **Blocked.** The current path does not enter the cell, and the other path is not changed. |
+| Draw a path while **another one is unfinished** | As soon as the new path enters its first cell, the unfinished one is dropped and retracts to its start letter. Its cells are free for the new path. Only pressing or tapping a letter drops nothing. |
 | Drag onto a **different letter**, or a non-adjacent cell | Blocked or ignored. Fast swipes that skip cells are filled in step by step, and the walk stops at the first blocked cell. |
-| Lift finger before reaching the partner | The unfinished path stays on the board. |
-| Drag starting on the **loose end** of an unfinished path | **Continues** that path from its end (no need to restart from the letter). A tap on the loose end without moving still clears the path. |
-| **Tap on a path** (any of its cells or either of its letters) | Clears that whole path. |
+| Lift finger before reaching the partner | The unfinished path stays on the board until another path is drawn. |
+| Press a cell of an **unfinished** path | The path jumps back to that cell (the rest retracts, animated), and dragging on continues it from there. Pressing the loose end changes nothing by itself; pressing the start letter retracts the whole path. |
+| Press a cell **one step** from the loose end | A free cell: the path steps into it, and dragging on continues it. Its partner letter: the pair connects. |
+| Tap a **free cell further away** | The unfinished path retracts to its start letter and disappears. Connected paths stay. |
+| **Tap on a connected path** (any of its cells or either of its letters) | Clears that whole path. |
 
 Implementation notes:
 - A "tap" is a pointer down and up with less than about 8 px of movement and no cell change.

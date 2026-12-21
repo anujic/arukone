@@ -1,4 +1,4 @@
-import { type Puzzle, type Size, SIZES } from '../core/types';
+import { type Coord, type Puzzle, type Size, SIZES } from '../core/types';
 import { Board } from '../game/board';
 import { Timer, formatTime } from '../game/timer';
 import { PuzzleSource } from '../game/source';
@@ -12,7 +12,8 @@ import {
   statsFor,
   totalPoints,
 } from '../storage/store';
-import { cellAt, createBoardSvg, renderBoard } from './board';
+import { cellAt, createBoardSvg, renderBoard, renderFx } from './board';
+import { type Fx, createFx, fxDone } from './fx';
 import { ICONS } from './icons';
 
 type Screen = 'game' | 'archive' | 'stats';
@@ -25,11 +26,8 @@ interface Gesture {
   y0: number;
   moved: boolean;
   drawing: boolean;
-  tapPair: number;
-  /** Drag started on the loose end of an unfinished path. */
-  continued: boolean;
-  /** The path changed during this gesture. */
-  changed: boolean;
+  /** Cell the finger went down on. */
+  cell: Coord;
 }
 
 const TAP_SLOP_PX = 8;
@@ -76,6 +74,8 @@ export class App {
   private replayMoves = 0;
   private gesture: Gesture | null = null;
   private renderQueued = false;
+  private fxs: Fx[] = [];
+  private fxRunning = false;
   private archiveFilter: Size | 'all' = 'all';
   private statsSize: Size = this.data.selectedSize;
 
@@ -186,20 +186,10 @@ export class App {
       } catch {
         /* capture unsupported for this pointer; moves still arrive while over the board */
       }
-      const g: Gesture = {
-        id: e.pointerId, x0: e.clientX, y0: e.clientY,
-        moved: false, drawing: false, tapPair: -1, continued: false, changed: false,
-      };
       this.board.beginMove();
-      if (this.board.start(c)) {
-        g.drawing = true;
-        this.queueRender();
-      } else {
-        g.tapPair = this.board.ownerOf(c);
-        // Pressing the loose end of an unfinished path continues it; a plain tap still clears it.
-        if (this.board.continueFrom(c)) g.drawing = g.continued = true;
-      }
-      this.gesture = g;
+      const r = this.board.press(c);
+      this.gesture = { id: e.pointerId, x0: e.clientX, y0: e.clientY, moved: false, drawing: r !== 'none', cell: c };
+      if (r !== 'none') this.afterStroke(e.pointerId, r === 'connected');
     });
     svg.addEventListener('pointermove', (e) => {
       const g = this.gesture;
@@ -209,19 +199,28 @@ export class App {
       const c = cellAt(svg, this.board.size, e.clientX, e.clientY);
       if (c === null) return;
       const r = this.board.moveTo(c);
-      if (r === 'none') return;
-      g.changed = true;
-      this.queueRender();
-      if (r === 'connected') {
-        vibrate(10);
-        if (this.board.isSolved()) this.finishGesture(e.pointerId, false);
-      }
+      if (r !== 'none') this.afterStroke(e.pointerId, r === 'connected');
     });
     const up = (e: PointerEvent, cancel: boolean) => {
       if (this.gesture?.id === e.pointerId) this.finishGesture(e.pointerId, cancel);
     };
     svg.addEventListener('pointerup', (e) => up(e, false));
     svg.addEventListener('pointercancel', (e) => up(e, true));
+  }
+
+  /** Show what the current stroke just did to the board. */
+  private afterStroke(pointerId: number, connected: boolean) {
+    const board = this.board!;
+    this.playDiscarded();
+    this.queueRender();
+    if (!connected) return;
+    vibrate(10);
+    this.playFx('bubble', board.drawing, board.paths[board.drawing]);
+    if (board.isSolved()) this.finishGesture(pointerId, false);
+  }
+
+  private playDiscarded() {
+    for (const d of this.board!.takeDiscarded()) this.playFx('retract', d.pair, d.path, d.to);
   }
 
   private finishGesture(pointerId: number, cancel: boolean) {
@@ -235,8 +234,8 @@ export class App {
       /* ignore */
     }
     if (g.drawing) board.end();
-    const isTap = !cancel && !g.moved && !g.changed && g.tapPair >= 0;
-    if (isTap && (!g.drawing || g.continued)) board.clearPath(g.tapPair);
+    else if (!cancel && !g.moved) board.tap(g.cell);
+    this.playDiscarded();
     if (board.commitMove()) this.updateChrome();
     this.queueRender();
     this.persist();
@@ -283,6 +282,7 @@ export class App {
       this.mode = 'play';
     }
     this.svg.classList.remove('solved');
+    this.fxs = [];
     this.saver.schedule();
     this.resumeTimer();
     this.renderNow();
@@ -371,8 +371,36 @@ export class App {
   }
 
   private renderNow() {
-    if (this.puzzle && this.board) renderBoard(this.svg, this.puzzle, this.board.paths);
-    else this.svg.innerHTML = '';
+    if (this.puzzle && this.board) {
+      renderBoard(this.svg, this.puzzle, this.board.paths);
+      this.drawFx();
+    } else this.svg.innerHTML = '';
+  }
+
+  private playFx(kind: Fx['kind'], pair: number, path: Coord[], to = 0) {
+    if (path.length < 2 || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    this.fxs = this.fxs.filter((f) => f.pair !== pair);
+    this.fxs.push(createFx(kind, pair, path, performance.now(), to));
+    if (this.fxRunning) return;
+    this.fxRunning = true;
+    const tick = () => {
+      this.drawFx();
+      if (this.fxs.length) requestAnimationFrame(tick);
+      else this.fxRunning = false;
+    };
+    requestAnimationFrame(tick);
+  }
+
+  /** Drop finished or outdated animations and draw the rest. */
+  private drawFx() {
+    const { puzzle, board } = this;
+    if (!puzzle || !board) {
+      this.fxs = [];
+      return;
+    }
+    const now = performance.now();
+    this.fxs = this.fxs.filter((f) => !fxDone(f, now) && (f.kind === 'retract' || board.isConnected(f.pair)));
+    renderFx(this.svg, puzzle, this.fxs, now);
   }
 
   private updateTimer() {
