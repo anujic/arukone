@@ -1,4 +1,5 @@
-import { type Coord, type Puzzle, type Size, SIZES } from '../core/types';
+import { type Coord, type Puzzle, type PuzzleDef, type Size, SIZES } from '../core/types';
+import { decodePuzzle, findCode, shareLink } from '../core/share';
 import { checkPaths, solutionOf } from '../core/hint';
 import { Board } from '../game/board';
 import { Hint } from '../game/hint';
@@ -11,7 +12,8 @@ import { cellAt, createBoardSvg, renderBoard, renderFx, renderHint } from './boa
 import { type Fx, createFx, fxDone } from './fx';
 import { ICONS } from './icons';
 
-type Screen = 'game' | 'archive' | 'stats';
+/** shared: a puzzle from a link, before it is started, or the form to paste one. */
+type Screen = 'game' | 'archive' | 'stats' | 'shared';
 /** loading: generating; play: in progress; solved: read-only solved view; replay(-done): unscored replay. */
 type Mode = 'loading' | 'play' | 'solved' | 'replay' | 'replay-done';
 
@@ -53,6 +55,11 @@ const vibrate = (ms: number) => {
     /* unsupported */
   }
 };
+
+/** Links open in Safari on iOS, never in the home screen app, which has its own separate archive. */
+const inIosBrowser = () =>
+  (/iPhone|iPad|iPod/.test(navigator.userAgent) || (/Mac/.test(navigator.userAgent) && navigator.maxTouchPoints > 1)) &&
+  !matchMedia('(display-mode: standalone)').matches;
 
 const dayLabel = (t: number, now = Date.now()) => {
   const d = new Date(t).toDateString();
@@ -102,6 +109,9 @@ export class App {
   private replayBtn!: HTMLButtonElement;
   private archiveEl!: HTMLElement;
   private statsEl!: HTMLElement;
+  private sharedEl!: HTMLElement;
+  private toastEl!: HTMLElement;
+  private toastTimer = 0;
   /** Adds archive rows while scrolling. */
   private archiveObserver: IntersectionObserver | null = null;
   private sheetEl: HTMLElement | null = null;
@@ -130,13 +140,18 @@ export class App {
     this.buildGame();
     this.archiveEl = h('section', 'screen');
     this.statsEl = h('section', 'screen');
-    root.append(this.gameEl, this.archiveEl, this.statsEl);
+    this.sharedEl = h('section', 'screen shared');
+    this.toastEl = h('div', 'toast');
+    this.toastEl.setAttribute('role', 'status');
+    root.append(this.gameEl, this.archiveEl, this.statsEl, this.sharedEl, this.toastEl);
     this.bindGlobal();
     this.showScreen('game');
 
     const cur = this.data.current ? this.data.puzzles[this.data.current] : undefined;
     if (cur) this.openPuzzle(cur);
-    else void this.newPuzzle();
+    else if (!this.hasLink()) void this.newPuzzle();
+    this.openLink();
+    window.addEventListener('hashchange', () => this.openLink());
     this.source.topUp(this.data.selectedSize);
     setInterval(() => this.updateTimer(), 250);
   }
@@ -191,7 +206,10 @@ export class App {
     this.resultsBtn.onclick = () => this.showResults();
     this.replayBtn = h('button', 'pill', 'Replay');
     this.replayBtn.onclick = () => this.puzzle && this.openPuzzle(this.puzzle, true);
-    this.solvedRow.append(this.resultsBtn, this.replayBtn);
+    const shareBtn = h('button', 'pill share-btn', ICONS.share);
+    shareBtn.setAttribute('aria-label', 'Share puzzle');
+    shareBtn.onclick = () => void this.sharePuzzle();
+    this.solvedRow.append(this.resultsBtn, this.replayBtn, shareBtn);
     slot.append(this.hintBox, this.solvedRow);
     foot.append(this.newBtn);
 
@@ -435,12 +453,21 @@ export class App {
       return;
     }
     this.generating = false;
+    if (this.mode !== 'loading') {
+      // Another puzzle was opened meanwhile: keep this one for later.
+      (this.data.queue[size] ??= []).unshift(def);
+      return;
+    }
+    this.openPuzzle(this.addPuzzle(def));
+  }
+
+  /** Put a new puzzle into the archive. */
+  private addPuzzle(def: PuzzleDef): Puzzle {
     const puzzle: Puzzle = { ...def, number: ++this.data.counter, createdAt: Date.now() };
     this.saver.touch(puzzle.id);
     this.data.puzzles[puzzle.id] = puzzle;
     this.data.progress[puzzle.id] = { puzzleId: puzzle.id, paths: [], elapsedMs: 0, moves: 0, updatedAt: Date.now() };
-    this.mode = 'play';
-    this.openPuzzle(puzzle);
+    return puzzle;
   }
 
   private onSolved() {
@@ -590,6 +617,8 @@ export class App {
   // ---------------------------------------------------------------- screens
 
   private showScreen(s: Screen) {
+    const from = this.screen;
+    if (from === 'shared' && s !== 'shared') this.clearLink();
     if (this.screen === 'game' && s !== 'game') {
       this.persist();
       this.timer.pause();
@@ -599,21 +628,22 @@ export class App {
     this.gameEl.hidden = s !== 'game';
     this.archiveEl.hidden = s !== 'archive';
     this.statsEl.hidden = s !== 'stats';
+    this.sharedEl.hidden = s !== 'shared';
     if (s === 'archive') this.renderArchive();
     else this.clearArchive();
     if (s === 'stats') this.renderStats();
     if (s === 'game') {
-      if (!this.puzzle && this.mode !== 'loading') void this.newPuzzle();
+      if (!this.puzzle && from !== 'game') void this.newPuzzle();
       else this.resumeTimer();
     }
   }
 
-  private subHeader(title: string): HTMLElement {
+  private subHeader(title: string, action?: HTMLElement): HTMLElement {
     const top = h('header', 'topbar');
     const back = h('button', 'icon-btn', ICONS.back);
     back.setAttribute('aria-label', 'Back');
     back.onclick = () => this.showScreen('game');
-    top.append(back, h('h1', '', title), h('span', 'icon-btn spacer'));
+    top.append(back, h('h1', '', title), action ?? h('span', 'icon-btn spacer'));
     return top;
   }
 
@@ -627,6 +657,117 @@ export class App {
     return seg;
   }
 
+  // ---------------------------------------------------------------- sharing
+
+  private async sharePuzzle() {
+    if (!this.puzzle) return;
+    await this.copy(shareLink(new URL(import.meta.env.BASE_URL, location.href).href, this.puzzle));
+  }
+
+  private async copy(link: string) {
+    try {
+      await navigator.clipboard.writeText(link);
+      this.toast('Link copied');
+    } catch {
+      // Clipboard blocked, or not on HTTPS: show the link to copy by hand.
+      window.prompt('Copy this link:', link);
+    }
+  }
+
+  private toast(text: string) {
+    this.toastEl.textContent = text;
+    this.toastEl.classList.add('on');
+    clearTimeout(this.toastTimer);
+    this.toastTimer = window.setTimeout(() => this.toastEl.classList.remove('on'), 1800);
+  }
+
+  private hasLink = () => location.hash.startsWith('#p=');
+
+  /** The link stays in the address bar until it is answered, so a reload does not lose it. */
+  private clearLink() {
+    if (this.hasLink()) history.replaceState(null, '', location.pathname + location.search);
+  }
+
+  /** The app was opened with a shared puzzle: show it, but don't start it. */
+  private openLink() {
+    if (!this.hasLink()) return;
+    const def = decodePuzzle(findCode(location.hash) ?? '');
+    this.showScreen('shared');
+    if (def) this.renderShared(def);
+    else this.renderBrokenLink();
+  }
+
+  private showImport() {
+    this.showScreen('shared');
+    const body = this.sharedBody('Import puzzle');
+    const form = h('form', 'import-form');
+    const input = h('input', 'import-input');
+    input.placeholder = 'Paste link here';
+    input.setAttribute('aria-label', 'Link to a shared puzzle');
+    input.autocomplete = 'off';
+    input.autocapitalize = 'off';
+    input.spellcheck = false;
+    const error = h('div', 'import-error');
+    error.setAttribute('role', 'alert');
+    const open = h('button', 'pill primary', 'Open puzzle');
+    form.append(input, error, open);
+    form.onsubmit = (e) => {
+      e.preventDefault();
+      const def = decodePuzzle(findCode(input.value) ?? '');
+      if (def) this.renderShared(def);
+      else error.textContent = input.value.trim() ? 'This is not a complete Arukone link.' : 'Paste a link first.';
+    };
+    input.oninput = () => (error.textContent = '');
+    body.append(h('p', 'shared-text', 'Paste the link a friend sent you.'), form);
+    input.focus();
+  }
+
+  private sharedBody(title: string): HTMLElement {
+    const body = h('div', 'shared-body');
+    this.sharedEl.replaceChildren(this.subHeader(title), body);
+    return body;
+  }
+
+  /** Start screen of a shared puzzle. The board stays hidden, since the timer is not running yet. */
+  private renderShared(def: PuzzleDef) {
+    const body = this.sharedBody('Shared puzzle');
+    const known = this.data.puzzles[def.id];
+    const solvedIn = known && this.data.progress[def.id]?.solveTimeMs;
+    body.append(
+      h('div', 'shared-title', `${def.size}×${def.size}`),
+      h('div', 'shared-meta', `${def.pairs.length} pairs`),
+      h(
+        'p',
+        'shared-text',
+        solvedIn !== undefined
+          ? `You already solved this puzzle in ${formatTime(solvedIn)}.`
+          : known
+            ? 'You already started this puzzle.'
+            : 'A friend sent you this puzzle. The timer starts when you press Play.',
+      ),
+    );
+    const play = h('button', 'pill primary', solvedIn !== undefined ? 'Show puzzle' : known ? 'Continue' : 'Play');
+    play.onclick = () => this.jumpTo(this.data.puzzles[def.id] ?? this.addPuzzle(def));
+    body.append(play);
+    if (!inIosBrowser()) return;
+    const box = h('div', 'shared-app');
+    const copy = h('button', 'pill', 'Copy link');
+    copy.onclick = () => void this.copy(shareLink(location.href, def));
+    box.append(
+      h('strong', '', 'Arukone on your home screen?'),
+      h('p', '', 'To play it there, copy the link, open the app, go to the archive and tap the import button at the top right.'),
+      copy,
+    );
+    body.append(box);
+  }
+
+  private renderBrokenLink() {
+    const body = this.sharedBody('Shared puzzle');
+    const ok = h('button', 'pill primary', 'Continue to Arukone');
+    ok.onclick = () => this.showScreen('game');
+    body.append(h('p', 'shared-text', 'This link is incomplete or damaged. Ask your friend to send it again.'), ok);
+  }
+
   private clearArchive() {
     this.archiveObserver?.disconnect();
     this.archiveObserver = null;
@@ -637,7 +778,10 @@ export class App {
     const el = this.archiveEl;
     this.clearArchive();
     el.className = 'screen archive';
-    el.append(this.subHeader('Archive'));
+    const importBtn = h('button', 'icon-btn', ICONS.import);
+    importBtn.setAttribute('aria-label', 'Import a shared puzzle');
+    importBtn.onclick = () => this.showImport();
+    el.append(this.subHeader('Archive', importBtn));
     const filterOpts: [Size | 'all', string][] = [['all', 'All'], ...SIZES.map((s) => [s, `${s}×${s}`] as [Size, string])];
     const filters = h('div', 'filters');
     filters.append(
@@ -874,7 +1018,11 @@ export class App {
     next.onclick = () => void this.newPuzzle();
     const close = h('button', 'pill', 'Close');
     close.onclick = () => this.closeSheet();
-    actions.append(next, close);
+    const share = h('button', 'pill', 'Share puzzle');
+    share.onclick = () => void this.sharePuzzle();
+    const row = h('div', 'pill-row');
+    row.append(share, close);
+    actions.append(next, row);
     sheet.append(actions);
     this.openSheet(sheet);
   }
