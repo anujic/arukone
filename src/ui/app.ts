@@ -3,15 +3,8 @@ import { Board } from '../game/board';
 import { Timer, formatTime } from '../game/timer';
 import { PuzzleSource } from '../game/source';
 import { idealMoves, isPerfect, scoreFor } from '../game/score';
-import {
-  type Progress,
-  type SaveFile,
-  clearSave,
-  createSaver,
-  loadSave,
-  statsFor,
-  totalPoints,
-} from '../storage/store';
+import { LEGACY_KEY, type OpenedSave, Saver, browserKv } from '../storage/save';
+import { type Progress, type SaveFile, emptySave, statsFor, totalPoints } from '../storage/store';
 import { cellAt, createBoardSvg, renderBoard, renderFx } from './board';
 import { type Fx, createFx, fxDone } from './fx';
 import { ICONS } from './icons';
@@ -31,8 +24,12 @@ interface Gesture {
 }
 
 const TAP_SLOP_PX = 8;
+/** Archive rows added at a time. */
+const ARCHIVE_CHUNK = 30;
 /** The confirm sheet ignores clicks for this long, so a double tap cannot answer it. */
 const CONFIRM_GUARD_MS = 400;
+const SAVE_WARNING = 'Progress can’t be saved right now. Storage may be full.';
+const ARCHIVE_WARNING = 'Your archive couldn’t be opened. Close the app and open it again.';
 const SOLVED_MSG = 'All pairs correctly connected. Fantastic!';
 const PERFECT_MSG = 'Perfect game! Every pair in one move.';
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
@@ -63,9 +60,11 @@ const dayLabel = (t: number, now = Date.now()) => {
 };
 
 export class App {
-  private data: SaveFile = loadSave();
-  private saver = createSaver(() => this.data);
-  private source = new PuzzleSource(() => this.data, () => this.saver.schedule());
+  private data: SaveFile;
+  private readonly saver: Saver;
+  private readonly source: PuzzleSource;
+  /** Shown in the status pill while progress cannot be saved or the archive could not be opened. */
+  private saveWarning = '';
 
   private screen: Screen = 'game';
   private mode: Mode = 'loading';
@@ -79,7 +78,7 @@ export class App {
   private fxs: Fx[] = [];
   private fxRunning = false;
   private archiveFilter: Size | 'all' = 'all';
-  private statsSize: Size = this.data.selectedSize;
+  private statsSize: Size;
 
   // Game screen elements
   private gameEl!: HTMLElement;
@@ -92,11 +91,31 @@ export class App {
   private replayBtn!: HTMLButtonElement;
   private archiveEl!: HTMLElement;
   private statsEl!: HTMLElement;
+  /** Adds archive rows while scrolling. */
+  private archiveObserver: IntersectionObserver | null = null;
   private sheetEl: HTMLElement | null = null;
   /** The "start a new puzzle?" sheet is open (timer paused). */
   private confirming = false;
 
-  constructor(private readonly root: HTMLElement) {
+  constructor(private readonly root: HTMLElement, save: OpenedSave) {
+    this.data = save.data;
+    this.statsSize = this.data.selectedSize;
+    const archiveWarning = save.archiveMissing ? ARCHIVE_WARNING : '';
+    this.saveWarning = archiveWarning;
+    this.saver = new Saver(
+      () => this.data,
+      save.backend,
+      browserKv,
+      (ok) => {
+        const warning = ok ? archiveWarning : SAVE_WARNING;
+        if (warning === this.saveWarning) return;
+        this.saveWarning = warning;
+        this.updateChrome();
+      },
+      save.fallbackKey,
+    );
+    save.pending.forEach((id) => this.saver.touch(id));
+    this.source = new PuzzleSource(() => this.data, () => this.saver.schedule());
     this.buildGame();
     this.archiveEl = h('section', 'screen');
     this.statsEl = h('section', 'screen');
@@ -165,14 +184,14 @@ export class App {
       if (document.hidden) {
         this.timer.pause();
         this.persist();
-        this.saver.flush();
+        void this.saver.flush();
       } else {
         this.resumeTimer();
       }
     });
     window.addEventListener('pagehide', () => {
       this.persist();
-      this.saver.flush();
+      void this.saver.flush();
     });
     // iOS: block pinch-zoom gestures.
     document.addEventListener('gesturestart', (e) => e.preventDefault());
@@ -248,7 +267,9 @@ export class App {
 
   // ---------------------------------------------------------------- game flow
 
+  /** Progress of a puzzle, to be changed: it is marked for saving. */
   private progressOf(id: string): Progress {
+    this.saver.touch(id);
     return (this.data.progress[id] ??= { puzzleId: id, paths: [], elapsedMs: 0, updatedAt: Date.now() });
   }
 
@@ -322,6 +343,7 @@ export class App {
     }
     this.generating = false;
     const puzzle: Puzzle = { ...def, number: ++this.data.counter, createdAt: Date.now() };
+    this.saver.touch(puzzle.id);
     this.data.puzzles[puzzle.id] = puzzle;
     this.data.progress[puzzle.id] = { puzzleId: puzzle.id, paths: [], elapsedMs: 0, moves: 0, updatedAt: Date.now() };
     this.mode = 'play';
@@ -341,7 +363,7 @@ export class App {
       prog.perfect = isPerfect(prog.moves, this.puzzle.pairs.length);
       prog.points = scoreFor(this.puzzle.size, prog.solveTimeMs, prog.perfect).total;
       this.mode = 'solved';
-      this.saver.flush();
+      void this.saver.flush();
     } else if (this.mode === 'replay') {
       this.replayMs = this.timer.ms;
       this.replayMoves = this.board.moves ?? 0;
@@ -439,6 +461,10 @@ export class App {
       if (moves !== null) status += ` · ${plural(moves, 'move')}`;
       cls += ' muted';
     }
+    if (this.saveWarning && m !== 'loading') {
+      status = this.saveWarning;
+      cls = 'status warning';
+    }
     this.statusEl.className = cls;
     this.statusEl.innerHTML = status;
     this.gameEl.classList.toggle('is-loading', m === 'loading');
@@ -473,6 +499,7 @@ export class App {
     this.archiveEl.hidden = s !== 'archive';
     this.statsEl.hidden = s !== 'stats';
     if (s === 'archive') this.renderArchive();
+    else this.clearArchive();
     if (s === 'stats') this.renderStats();
     if (s === 'game') {
       if (!this.puzzle && this.mode !== 'loading') void this.newPuzzle();
@@ -499,9 +526,15 @@ export class App {
     return seg;
   }
 
+  private clearArchive() {
+    this.archiveObserver?.disconnect();
+    this.archiveObserver = null;
+    this.archiveEl.innerHTML = '';
+  }
+
   private renderArchive() {
     const el = this.archiveEl;
-    el.innerHTML = '';
+    this.clearArchive();
     el.className = 'screen archive';
     el.append(this.subHeader('Archive'));
     const filterOpts: [Size | 'all', string][] = [['all', 'All'], ...SIZES.map((s) => [s, `${s}×${s}`] as [Size, string])];
@@ -519,60 +552,93 @@ export class App {
       .filter((p) => this.archiveFilter === 'all' || p.size === this.archiveFilter)
       .sort((a, b) => b.createdAt - a.createdAt);
     if (!puzzles.length) list.append(h('p', 'empty', 'No puzzles yet.'));
-    let lastDay = '';
-    for (const p of puzzles) {
-      const day = dayLabel(p.createdAt);
-      if (day !== lastDay) {
-        list.append(h('h2', 'day', day));
-        lastDay = day;
-      }
-      const prog = this.data.progress[p.id];
-      const solved = prog?.solveTimeMs !== undefined;
-      const row = h('div', 'row');
-      const open = h('button', 'row-main');
-      const thumb = createBoardSvg('thumb');
-      renderBoard(thumb, p, prog?.paths ?? [], { letters: false });
-      const info = h('div', 'row-info');
-      info.append(h('div', 'row-title', `#${p.number} · ${p.size}×${p.size}`));
-      const live = this.puzzle?.id === p.id && this.mode === 'play' ? this.timer.ms : (prog?.elapsedMs ?? 0);
-      info.append(
-        h(
-          'div',
-          solved ? 'row-sub ok' : 'row-sub',
-          solved ? `✓ Solved in ${formatTime(prog!.solveTimeMs!)}` : `In progress · ${formatTime(live)}`,
-        ),
-      );
-      if (solved && (prog!.perfect || prog!.points !== undefined)) {
-        const extra = h('div', 'row-sub');
-        if (prog!.perfect) extra.append(h('span', 'perfect-mark', '★ Perfect'));
-        if (prog!.points !== undefined) extra.append(h('span', '', `${fmtPoints(prog!.points)} pts`));
-        info.append(extra);
-      }
-      open.append(thumb, info);
-      open.onclick = () => {
-        this.openPuzzle(p);
-        this.showScreen('game');
-      };
-      const del = h('button', 'icon-btn del', ICONS.trash);
-      del.setAttribute('aria-label', `Delete puzzle #${p.number}`);
-      del.onclick = () => {
-        if (!confirm(`Delete puzzle #${p.number}? This cannot be undone.`)) return;
-        delete this.data.puzzles[p.id];
-        delete this.data.progress[p.id];
-        if (this.puzzle?.id === p.id) {
-          this.puzzle = null;
-          this.board = null;
-          this.data.current = undefined;
-          this.mode = 'play';
-          this.renderNow();
-        }
-        this.saver.flush();
-        this.renderArchive();
-      };
-      row.append(open, del);
-      list.append(row);
-    }
     el.append(list);
+
+    // Thousands of rows would block the UI for seconds, so only build what is about to be seen.
+    let shown = 0;
+    let lastDay = '';
+    const more = h('div', 'list-more');
+    list.append(more);
+    const showMore = () => {
+      const rows = document.createDocumentFragment();
+      for (const p of puzzles.slice(shown, shown + ARCHIVE_CHUNK)) {
+        const day = dayLabel(p.createdAt);
+        if (day !== lastDay) {
+          rows.append(h('h2', 'day', day));
+          lastDay = day;
+        }
+        rows.append(this.archiveRow(p));
+      }
+      more.before(rows);
+      shown += ARCHIVE_CHUNK;
+      if (shown >= puzzles.length) more.remove();
+    };
+    showMore();
+    if (shown >= puzzles.length) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (!entries.some((e) => e.isIntersecting)) return;
+        observer.unobserve(more);
+        showMore();
+        // Observing again reports the new position, so chunks keep coming until the view is filled.
+        if (more.isConnected) observer.observe(more);
+      },
+      { root: list, rootMargin: '1200px 0px' },
+    );
+    observer.observe(more);
+    this.archiveObserver = observer;
+  }
+
+  private archiveRow(p: Puzzle): HTMLElement {
+    const prog = this.data.progress[p.id];
+    const solved = prog?.solveTimeMs !== undefined;
+    const row = h('div', 'row');
+    const open = h('button', 'row-main');
+    const thumb = createBoardSvg('thumb');
+    renderBoard(thumb, p, prog?.paths ?? [], { letters: false });
+    const info = h('div', 'row-info');
+    info.append(h('div', 'row-title', `#${p.number} · ${p.size}×${p.size}`));
+    const live = this.puzzle?.id === p.id && this.mode === 'play' ? this.timer.ms : (prog?.elapsedMs ?? 0);
+    info.append(
+      h(
+        'div',
+        solved ? 'row-sub ok' : 'row-sub',
+        solved ? `✓ Solved in ${formatTime(prog!.solveTimeMs!)}` : `In progress · ${formatTime(live)}`,
+      ),
+    );
+    if (solved && (prog!.perfect || prog!.points !== undefined)) {
+      const extra = h('div', 'row-sub');
+      if (prog!.perfect) extra.append(h('span', 'perfect-mark', '★ Perfect'));
+      if (prog!.points !== undefined) extra.append(h('span', '', `${fmtPoints(prog!.points)} pts`));
+      info.append(extra);
+    }
+    open.append(thumb, info);
+    open.onclick = () => this.jumpTo(p);
+    const del = h('button', 'icon-btn del', ICONS.trash);
+    del.setAttribute('aria-label', `Delete puzzle #${p.number}`);
+    del.onclick = () => {
+      if (!confirm(`Delete puzzle #${p.number}? This cannot be undone.`)) return;
+      this.saver.touch(p.id);
+      delete this.data.puzzles[p.id];
+      delete this.data.progress[p.id];
+      if (this.puzzle?.id === p.id) {
+        this.puzzle = null;
+        this.board = null;
+        this.data.current = undefined;
+        this.mode = 'play';
+        this.renderNow();
+      }
+      void this.saver.flush();
+      this.renderArchive();
+    };
+    row.append(open, del);
+    return row;
+  }
+
+  /** Open a puzzle from the archive or stats and show it. */
+  private jumpTo(p: Puzzle) {
+    this.openPuzzle(p);
+    this.showScreen('game');
   }
 
   private renderStats() {
@@ -616,16 +682,21 @@ export class App {
     if (!st.recent.length) chart.append(h('p', 'empty', 'Solve a puzzle to see your times here.'));
     else {
       const bars = h('div', 'bars');
-      const max = Math.max(...st.recent);
-      for (const t of st.recent) {
+      const max = Math.max(...st.recent.map((r) => r.ms));
+      for (const { id, ms: t } of st.recent) {
+        const p = this.data.puzzles[id];
+        const btn = h('button', 'bar-btn');
+        btn.setAttribute('aria-label', `Open puzzle #${p.number}, solved in ${formatTime(t)}`);
+        btn.title = `#${p.number} · ${formatTime(t)}`;
+        btn.onclick = () => this.jumpTo(p);
         const b = h('div', 'bar');
         b.style.height = `${Math.max(4, (t / max) * 100)}%`;
-        b.title = formatTime(t);
         if (t === st.best) b.classList.add('best');
-        bars.append(b);
+        btn.append(b);
+        bars.append(btn);
       }
       chart.append(bars);
-      chart.append(h('div', 'bars-caption', `Last ${st.recent.length} · longest ${formatTime(max)}`));
+      chart.append(h('div', 'bars-caption', `Last ${st.recent.length} · longest ${formatTime(max)} · tap a bar to open the game`));
     }
     el.append(chart);
 
@@ -633,13 +704,15 @@ export class App {
     reset.onclick = () => {
       if (!confirm('Delete all puzzles, progress and stats? This cannot be undone.')) return;
       const size = this.data.selectedSize;
-      this.data = clearSave();
+      Object.keys(this.data.puzzles).forEach((id) => this.saver.touch(id));
+      browserKv.remove(LEGACY_KEY);
+      this.data = emptySave();
       this.data.selectedSize = size;
       this.puzzle = null;
       this.board = null;
       this.mode = 'play';
       this.renderNow();
-      this.saver.flush();
+      void this.saver.flush();
       this.renderStats();
     };
     const foot = h('footer', 'actions');

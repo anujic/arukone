@@ -27,68 +27,21 @@ export interface SaveFile {
   queue: Partial<Record<Size, PuzzleDef[]>>;
 }
 
-const KEY = 'arukone:save';
-
-function empty(): SaveFile {
+export function emptySave(): SaveFile {
   return { version: 1, selectedSize: DEFAULT_SIZE, counter: 0, puzzles: {}, progress: {}, queue: {} };
 }
 
-function storage(): Storage | null {
+/** Parse a whole save as stored in localStorage; null if missing or unreadable. */
+export function parseSave(raw: string | null): SaveFile | null {
   try {
-    return window.localStorage;
-  } catch {
-    return null;
-  }
-}
-
-export function loadSave(): SaveFile {
-  try {
-    const raw = storage()?.getItem(KEY);
-    if (!raw) return empty();
-    const data = JSON.parse(raw) as SaveFile;
-    if (data.version !== 1) return empty(); // future: migrate
+    const data = JSON.parse(raw ?? 'null') as SaveFile | null;
+    if (data?.version !== 1 || !data.puzzles || !data.progress) return null; // future: migrate
     if (!SIZES.includes(data.selectedSize)) data.selectedSize = DEFAULT_SIZE;
     data.queue ??= {};
     return data;
   } catch {
-    return empty();
+    return null;
   }
-}
-
-export function writeSave(data: SaveFile): void {
-  try {
-    storage()?.setItem(KEY, JSON.stringify(data));
-  } catch {
-    /* storage full or blocked: keep playing in memory */
-  }
-}
-
-export function clearSave(): SaveFile {
-  try {
-    storage()?.removeItem(KEY);
-  } catch {
-    /* ignore */
-  }
-  return empty();
-}
-
-/** Debounced writer; flush() writes immediately. */
-export function createSaver(get: () => SaveFile, delay = 300) {
-  let t: ReturnType<typeof setTimeout> | null = null;
-  return {
-    schedule() {
-      if (t) clearTimeout(t);
-      t = setTimeout(() => {
-        t = null;
-        writeSave(get());
-      }, delay);
-    },
-    flush() {
-      if (t) clearTimeout(t);
-      t = null;
-      writeSave(get());
-    },
-  };
 }
 
 export interface SizeStats {
@@ -96,8 +49,8 @@ export interface SizeStats {
   solvedToday: number;
   best?: number;
   average?: number;
-  /** Last 14 solve times, oldest first. */
-  recent: number[];
+  /** Last 14 solves, oldest first. */
+  recent: { id: string; ms: number }[];
   perfect: number;
   points: number;
 }
@@ -113,7 +66,7 @@ export function statsFor(data: SaveFile, size: Size, now = Date.now()): SizeStat
     solvedToday: solves.filter((s) => new Date(s.solvedAt!).toDateString() === today).length,
     best: times.length ? Math.min(...times) : undefined,
     average: times.length ? times.reduce((a, b) => a + b, 0) / times.length : undefined,
-    recent: times.slice(-14),
+    recent: solves.slice(-14).map((s) => ({ id: s.puzzleId, ms: s.solveTimeMs! })),
     perfect: solves.filter((s) => s.perfect).length,
     points: solves.reduce((n, s) => n + (s.points ?? 0), 0),
   };
