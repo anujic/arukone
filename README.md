@@ -5,6 +5,7 @@ A mobile-first web app for **Arukone**, the path-drawing logic puzzle. Connect e
 - Unlimited puzzles, generated on your device, each with exactly one solution
 - 7×7, 9×9 (default) and 11×11 grids
 - Timer, archive of every puzzle you've played, and per-size stats
+- Hints that show which connections are correct, for half the points
 - Installable as a Progressive Web App (PWA), works offline, no account, no backend: all data stays in your browser
 
 > Inspired by the Arukone game in the NZZ app. This project is not affiliated with, endorsed by, or connected to NZZ (Neue Zürcher Zeitung) in any way.
