@@ -1,6 +1,7 @@
 import type { Coord, PuzzleDef } from '../core/types';
 import { textColorFor } from '../core/letters';
 import { isPathConnected } from '../core/rules';
+import type { Verdict } from '../core/hint';
 import { type Fx, fxPosition } from './fx';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -25,6 +26,15 @@ const UNFINISHED_OPACITY = 0.6;
 
 const cx = (c: Coord, size: number) => ((c % size) + 0.5) * U;
 const cy = (c: Coord, size: number) => (Math.floor(c / size) + 0.5) * U;
+
+/** Hint colours (SPEC §2.14). */
+const HINT_GREEN = '#16a34a';
+const HINT_RED = '#dc2626';
+/** Diagonal red and white stripes for incorrect connections. */
+const HINT_STRIPES =
+  `<defs><pattern id="hint-wrong" width="${0.25 * U}" height="${0.25 * U}" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">` +
+  `<rect width="${0.25 * U}" height="${0.25 * U}" fill="#fff"/><rect width="${0.125 * U}" height="${0.25 * U}" fill="${HINT_RED}"/>` +
+  '</pattern></defs>';
 
 /** Static grid layer (drawn once per puzzle). */
 function gridMarkup(size: number): string {
@@ -92,7 +102,7 @@ export function renderBoard(svg: SVGSVGElement, puzzle: PuzzleDef, paths: Coord[
     gridMarkup(size) +
     '<g class="fx-under"></g>' +
     pathsMarkup(puzzle, paths, letters ? LINE : 0.5, letters) +
-    '<g class="fx-over"></g>' +
+    '<g class="hint"></g><g class="fx-over"></g>' +
     endpointsMarkup(puzzle, letters);
 }
 
@@ -125,6 +135,20 @@ export function renderFx(svg: SVGSVGElement, puzzle: PuzzleDef, fxs: Fx[], now: 
   }
   under.innerHTML = retracting;
   over.innerHTML = bubbles;
+}
+
+/** Colour the judged paths over their own colour. Call after renderBoard and on every frame of the fade. */
+export function renderHint(svg: SVGSVGElement, puzzle: PuzzleDef, paths: Coord[][], verdicts: Verdict[], opacity: number): void {
+  const layer = svg.querySelector('.hint');
+  if (!layer) return;
+  let out = '';
+  verdicts.forEach((v, i) => {
+    if (!v) return;
+    const pts = paths[i].map((c) => `${cx(c, puzzle.size)},${cy(c, puzzle.size)}`);
+    out += lineMarkup(pts, v === 'correct' ? HINT_GREEN : 'url(#hint-wrong)', LINE, true);
+  });
+  layer.setAttribute('opacity', String(opacity));
+  layer.innerHTML = out && HINT_STRIPES + out;
 }
 
 /** Map a client point to a cell, with a dead zone near cell edges (null = stay). */

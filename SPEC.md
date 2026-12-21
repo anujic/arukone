@@ -39,6 +39,7 @@ What this means:
 |---|---|
 | Playing | muted info: "#12 · 9×9 · 10 pairs · 3 moves" |
 | Generating | spinner + "Generating puzzle…" |
+| Hint showing (§2.14) | "Tap incorrect lines to remove them" or "All connections so far are correct" |
 | Replay | muted "Replay of #12 · 3 moves" |
 | Solved | "All pairs correctly connected. Fantastic!" |
 | Solved, perfect (§2.12) | "Perfect game! Every pair in one move." |
@@ -63,13 +64,13 @@ There is no help screen.
 - **Board:**
   - Square cells on a black background, thin grey grid lines, outer border.
   - The board fills the screen width minus a 16 px side margin.
+- **Hint button** (while playing, §2.14) with a small note on its cost. Once solved, **"Show results"** and **"Replay"** take its place, so the board never moves.
 - **Size selector:** a compact segmented control below the board (`7×7 · 9×9 · 11×11`).
   - It sets the size used by the **next** "New puzzle".
   - It does not change the puzzle currently being played.
   - The chosen size is remembered.
-- **Footer buttons:** full-width, outlined, pill-shaped:
+- **Footer button:** full-width, outlined, pill-shaped:
   - **"New puzzle"**: generates a new puzzle at the selected size. If the current puzzle is unfinished, the app asks first (§2.13).
-  - **"Show results"**: opens the results sheet. Enabled only once the puzzle is solved.
 
 ### 2.3 Visual style
 - Dark theme only: black background, white text, grey grid (`#3a3a3a`-ish).
@@ -126,7 +127,8 @@ Implementation notes:
 ### 2.7 Results sheet
 A bottom sheet that shows:
 - the solve time, a "★ Perfect game" badge for a perfect game, and "New best!" when the time is a personal best for that size,
-- the points earned, with their breakdown (solve + speed + perfect); not shown for replays,
+- the points earned, with their breakdown (solve + speed + perfect − hint); not shown for replays,
+- a "Hint used" badge if a hint was used,
 - moves made against the ideal ("12 / 10"),
 - the puzzle number (#N, counted per device), its size and the date,
 - a short stats summary: puzzles solved, best time for this size,
@@ -172,6 +174,7 @@ There is no streak. There is also a "Reset all data" option, which asks for conf
   - `base` and `par` per size: 7×7 → 100 / 1:00, 9×9 → 200 / 2:00, 11×11 → 300 / 4:00.
   - `speed = base × max(0, 1 − time / (2 × par))`: the full base at 0:00, half at par, nothing at 2 × par.
   - `total = (base + speed) × 1.5` for a perfect game, otherwise `base + speed`.
+  - If a hint was used (§2.14), the total is halved.
 
 ### 2.13 Confirming a new puzzle
 - Pressing "New puzzle" while the current puzzle or replay is unfinished, even if nothing is drawn yet, opens a bottom sheet: "Start a new puzzle?". This also stops a double press from creating two puzzles.
@@ -180,6 +183,15 @@ There is no streak. There is also a "Reset all data" option, which asks for conf
 - The timer is paused while the sheet is open.
 - The sheet ignores taps for its first 0.4 s, so a fast double tap cannot answer it by accident.
 - After a solve, "New puzzle" starts right away without asking.
+
+### 2.14 Hint
+- The **"Hint"** button shows whether each **connected** path matches the puzzle's one solution: correct paths turn green, incorrect ones red and white striped. Unfinished paths are not judged.
+- A tap shows the colours for 1 s, then they fade out over 1.2 s. While the button is held they stay, and fade on release.
+- An incorrect path can be tapped away while the hint shows. A path that changes loses its hint colour.
+- Using a hint **halves the points** of that puzzle, once, however many hints follow. The count is saved immediately, so restarting the app does not undo it. Perfect games and times are not affected.
+- The button is disabled while nothing is connected, so a hint can't be wasted.
+- In replays, hints are free, since replays earn no points.
+- The solution is not stored: the solver finds it from the letters when needed (under 10 ms on a desktop).
 
 ### 2.10 Persistence
 - All data stays on the device: no accounts, no backend.
@@ -286,6 +298,7 @@ interface Progress {
   solvedAt?: number;
   solveTimeMs?: number;
   moves?: number;                    // gestures that changed the board (§2.12)
+  hints?: number;                    // times the hint was used (§2.14)
   perfect?: boolean;                 // set on solve
   points?: number;                   // set on solve
 }
@@ -301,7 +314,7 @@ interface SaveFile {
 ```
 The solution is **not stored**. Validation is rule-based. A puzzle can always be rebuilt from `seed` and `size`.
 
-### 3.5 Solver (used only by the generator)
+### 3.5 Solver (used by the generator and the hint)
 The solver **counts solutions under relaxed rules**: cells may stay empty. It stops as soon as it finds 2.
 
 - **Search:** grow paths one step at a time from one endpoint of each pair.

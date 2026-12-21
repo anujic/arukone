@@ -10,6 +10,8 @@ export interface Progress {
   solveTimeMs?: number;
   /** Moves made (gestures that changed the board). Missing on saves from before move counting. */
   moves?: number;
+  /** Times the hint was used. Missing = never. */
+  hints?: number;
   /** Set on solve: moves === number of pairs. */
   perfect?: boolean;
   /** Set on solve: points earned (see game/score.ts). */

@@ -1,11 +1,13 @@
 import { type Coord, type Puzzle, type Size, SIZES } from '../core/types';
+import { checkPaths, solutionOf } from '../core/hint';
 import { Board } from '../game/board';
+import { Hint } from '../game/hint';
 import { Timer, formatTime } from '../game/timer';
 import { PuzzleSource } from '../game/source';
 import { idealMoves, isPerfect, scoreFor } from '../game/score';
 import { LEGACY_KEY, type OpenedSave, Saver, browserKv } from '../storage/save';
 import { type Progress, type SaveFile, emptySave, statsFor, totalPoints } from '../storage/store';
-import { cellAt, createBoardSvg, renderBoard, renderFx } from './board';
+import { cellAt, createBoardSvg, renderBoard, renderFx, renderHint } from './board';
 import { type Fx, createFx, fxDone } from './fx';
 import { ICONS } from './icons';
 
@@ -77,6 +79,11 @@ export class App {
   private renderQueued = false;
   private fxs: Fx[] = [];
   private fxRunning = false;
+  /** The hint on screen, if any. */
+  private hint: Hint | null = null;
+  private replayHints = 0;
+  /** Solution of the puzzle the last hint was for. */
+  private solution: { id: string; paths: Coord[][] } | null = null;
   private archiveFilter: Size | 'all' = 'all';
   private statsSize: Size;
 
@@ -88,6 +95,10 @@ export class App {
   private sizeBtns = new Map<Size, HTMLButtonElement>();
   private newBtn!: HTMLButtonElement;
   private resultsBtn!: HTMLButtonElement;
+  private hintBtn!: HTMLButtonElement;
+  private hintNote!: HTMLElement;
+  private hintBox!: HTMLElement;
+  private solvedRow!: HTMLElement;
   private replayBtn!: HTMLButtonElement;
   private archiveEl!: HTMLElement;
   private statsEl!: HTMLElement;
@@ -164,19 +175,59 @@ export class App {
     }
     sizes.append(seg);
 
+    // One slot under the board: hint while playing, results and replay once solved.
+    const slot = h('div', 'board-actions');
+    this.hintBox = h('div', 'hint-box');
+    this.hintBtn = h('button', 'pill hint-btn', `${ICONS.bulb}Hint`);
+    this.hintNote = h('div', 'hint-note');
+    this.hintBox.append(this.hintBtn, this.hintNote);
+    this.bindHintButton();
+    this.solvedRow = h('div', 'pill-row');
+
     const foot = h('footer', 'actions');
     this.newBtn = h('button', 'pill', 'New puzzle');
     this.newBtn.onclick = () => this.requestNewPuzzle();
-    const row = h('div', 'pill-row');
     this.resultsBtn = h('button', 'pill', 'Show results');
     this.resultsBtn.onclick = () => this.showResults();
     this.replayBtn = h('button', 'pill', 'Replay');
     this.replayBtn.onclick = () => this.puzzle && this.openPuzzle(this.puzzle, true);
-    row.append(this.resultsBtn, this.replayBtn);
-    foot.append(this.newBtn, row);
+    this.solvedRow.append(this.resultsBtn, this.replayBtn);
+    slot.append(this.hintBox, this.solvedRow);
+    foot.append(this.newBtn);
 
-    el.append(top, this.timerEl, this.statusEl, wrap, sizes, foot);
+    el.append(top, this.timerEl, this.statusEl, wrap, slot, sizes, foot);
     this.gameEl = el;
+  }
+
+  private bindHintButton() {
+    const btn = this.hintBtn;
+    let pointer = -1;
+    const release = () => this.hint?.release(performance.now());
+    btn.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      pointer = e.pointerId;
+      this.showHint();
+    });
+    // On window: the finger may slide off the button, or the button may get disabled meanwhile.
+    for (const type of ['pointerup', 'pointercancel'] as const) {
+      window.addEventListener(type, (e) => {
+        if (e.pointerId === pointer) release();
+      });
+    }
+    btn.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      e.preventDefault();
+      if (!e.repeat) this.showHint();
+    });
+    btn.addEventListener('keyup', release);
+    btn.addEventListener('blur', release);
+    // Screen readers send a click without pointer or key events.
+    btn.addEventListener('click', (e) => {
+      if (e.detail !== 0) return;
+      this.showHint();
+      release();
+    });
+    btn.addEventListener('contextmenu', (e) => e.preventDefault());
   }
 
   private bindGlobal() {
@@ -265,6 +316,46 @@ export class App {
     if (board.isSolved()) this.onSolved();
   }
 
+  // ---------------------------------------------------------------- hint
+
+  private hasConnection(): boolean {
+    return !!this.board?.paths.some((_, i) => this.board!.isConnected(i));
+  }
+
+  /** Colour every connection by whether it is correct. Costs points, so it is saved at once. */
+  private showHint() {
+    const { puzzle, board } = this;
+    if (!puzzle || !board || (this.mode !== 'play' && this.mode !== 'replay') || !this.hasConnection()) return;
+    if (this.solution?.id !== puzzle.id) this.solution = { id: puzzle.id, paths: solutionOf(puzzle) };
+    const running = this.hint !== null;
+    this.hint = new Hint(checkPaths(puzzle, this.solution.paths, board.paths), board.paths, performance.now());
+    vibrate(10);
+    if (this.mode === 'play') {
+      const prog = this.progressOf(puzzle.id);
+      prog.hints = (prog.hints ?? 0) + 1;
+      this.persist();
+      void this.saver.flush();
+    } else this.replayHints++;
+    this.updateChrome();
+    this.drawHint();
+    if (running) return;
+    const tick = () => {
+      this.drawHint();
+      if (this.hint) requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  }
+
+  private drawHint() {
+    const { hint, puzzle, board } = this;
+    if (!hint || !puzzle || !board) return;
+    const opacity = hint.opacity(performance.now());
+    renderHint(this.svg, puzzle, board.paths, hint.verdictsFor(board.paths), opacity);
+    if (opacity > 0) return;
+    this.hint = null;
+    this.updateChrome();
+  }
+
   // ---------------------------------------------------------------- game flow
 
   /** Progress of a puzzle, to be changed: it is marked for saving. */
@@ -288,6 +379,7 @@ export class App {
     this.persist();
     this.timer.pause();
     this.closeSheet();
+    this.hint = null;
     this.puzzle = puzzle;
     this.data.current = puzzle.id;
     const prog = this.progressOf(puzzle.id);
@@ -295,6 +387,7 @@ export class App {
       this.board = new Board(puzzle);
       this.timer = new Timer(0);
       this.mode = 'replay';
+      this.replayHints = 0;
     } else if (prog.solveTimeMs !== undefined) {
       this.board = new Board(puzzle, prog.paths, prog.moves ?? null);
       this.timer = new Timer(prog.solveTimeMs);
@@ -353,6 +446,7 @@ export class App {
   private onSolved() {
     if (!this.puzzle || !this.board) return;
     this.timer.pause();
+    this.hint = null;
     if (this.mode === 'play') {
       const prog = this.progressOf(this.puzzle.id);
       prog.paths = this.board.paths.map((p) => p.slice());
@@ -361,7 +455,7 @@ export class App {
       prog.solvedAt = Date.now();
       prog.moves = this.board.moves ?? undefined;
       prog.perfect = isPerfect(prog.moves, this.puzzle.pairs.length);
-      prog.points = scoreFor(this.puzzle.size, prog.solveTimeMs, prog.perfect).total;
+      prog.points = scoreFor(this.puzzle.size, prog.solveTimeMs, prog.perfect, !!prog.hints).total;
       this.mode = 'solved';
       void this.saver.flush();
     } else if (this.mode === 'replay') {
@@ -407,6 +501,7 @@ export class App {
     if (this.puzzle && this.board) {
       renderBoard(this.svg, this.puzzle, this.board.paths);
       this.drawFx();
+      this.drawHint();
     } else this.svg.innerHTML = '';
   }
 
@@ -452,6 +547,8 @@ export class App {
       cls += ' muted';
     } else if (solved) {
       status = this.solvedPerfect() ? PERFECT_MSG : SOLVED_MSG;
+    } else if (this.hint) {
+      status = this.hint.anyWrong ? 'Tap incorrect lines to remove them' : 'All connections so far are correct';
     } else if (m === 'replay') {
       status = `Replay of #${this.puzzle?.number} · ${plural(this.board?.moves ?? 0, 'move')}`;
       cls += ' muted';
@@ -469,8 +566,12 @@ export class App {
     this.statusEl.innerHTML = status;
     this.gameEl.classList.toggle('is-loading', m === 'loading');
     this.newBtn.disabled = m === 'loading';
-    this.resultsBtn.disabled = !solved;
-    this.replayBtn.hidden = !solved;
+    this.hintBox.hidden = solved;
+    this.solvedRow.hidden = !solved;
+    this.hintBtn.disabled = m === 'loading' || !this.hasConnection();
+    const hinted = m === 'play' && this.puzzle && this.data.progress[this.puzzle.id]?.hints;
+    const cost = m === 'replay' ? '' : hinted ? 'Hint used: half points · ' : 'Costs half your points · ';
+    this.hintNote.textContent = `${cost}${cost ? 'h' : 'H'}old to keep it showing`;
     for (const [s, b] of this.sizeBtns) {
       const on = s === this.data.selectedSize;
       b.classList.toggle('on', on);
@@ -733,12 +834,14 @@ export class App {
     const newBest = !isReplay && st.solved > 1 && st.best === prog?.solveTimeMs;
     const moves = isReplay ? this.replayMoves : prog?.moves;
     const perfect = isPerfect(moves, p.pairs.length);
-    const score = isReplay ? undefined : scoreFor(p.size, time, perfect);
+    const hinted = isReplay ? this.replayHints > 0 : !!prog?.hints;
+    const score = isReplay ? undefined : scoreFor(p.size, time, perfect, hinted);
 
     const sheet = this.createSheet();
     sheet.append(h('div', 'sheet-time', formatTime(time)));
     const badges = h('div', 'badges');
     if (perfect) badges.append(h('div', 'badge perfect', '★ Perfect game'));
+    if (hinted) badges.append(h('div', 'badge muted', 'Hint used'));
     if (newBest) badges.append(h('div', 'badge', 'New best!'));
     if (isReplay) badges.append(h('div', 'badge muted', 'Replay · not counted in stats'));
     if (badges.childElementCount) sheet.append(badges);
@@ -748,7 +851,7 @@ export class App {
       pts.append(h('strong', '', `+${fmtPoints(prog.points)}`), h('span', '', ' points'));
       const parts = [`${score.base} solve`, `${score.speed} speed`];
       if (score.perfectBonus) parts.push(`${score.perfectBonus} perfect`);
-      pts.append(h('div', 'sheet-points-detail', parts.join(' + ')));
+      pts.append(h('div', 'sheet-points-detail', parts.join(' + ') + (score.hintPenalty ? ` − ${score.hintPenalty} hint` : '')));
       sheet.append(pts);
     }
     const solvedAt = prog?.solvedAt ?? Date.now();
