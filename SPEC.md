@@ -168,9 +168,9 @@ Above the tiles, the total points over all sizes is shown.
 There is no streak. There is also a "Reset all data" option, which asks for confirmation first.
 
 ### 2.12 Moves, perfect games and points
-- A **move** is one gesture that changes the board: a stroke (drawing, redrawing, continuing or retracting a path) or a tap that clears a path. Gestures that leave the board unchanged (a tap on an empty cell, a drag that returns to where it started) are not moves. Back-and-forth within one stroke is not counted separately.
-- The **ideal** number of moves is the number of pairs: one stroke per pair.
-- A **perfect game** is a solve with moves = ideal. Splitting one path over two strokes, redrawing or clearing a path all make the game imperfect.
+- A **move** is one line drawn from a letter: a new line, or a line that was reset and is drawn again. Continuing an unfinished line, cutting it back and clearing a line are free, and so is back-and-forth within a stroke. A line that is started and later dropped or cleared still counts.
+- The **ideal** number of moves is the number of pairs: one line per pair.
+- A **perfect game** is a solve with moves = ideal. A line may be drawn in several strokes, but starting any line over makes the game imperfect.
 - Moves are saved with progress. Progress saved before move counting existed, with paths already drawn, is "untracked": it shows no move count and cannot be perfect.
 - **Points** are given at solve time (not for replays) and stored with the solve. Formula (`src/game/score.ts`, tunable):
   - `base` and `par` per size: 7×7 → 100 / 1:00, 9×9 → 200 / 2:00, 11×11 → 300 / 4:00.
@@ -307,7 +307,7 @@ interface Progress {
   elapsedMs: number;
   solvedAt?: number;
   solveTimeMs?: number;
-  moves?: number;                    // gestures that changed the board (§2.12)
+  moves?: number;                    // lines drawn from a letter (§2.12)
   hints?: number;                    // times the hint was used (§2.14)
   perfect?: boolean;                 // set on solve
   points?: number;                   // set on solve

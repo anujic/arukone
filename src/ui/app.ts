@@ -328,7 +328,8 @@ export class App {
     if (g.drawing) board.end();
     else if (!cancel && !g.moved) board.tap(g.cell);
     this.playDiscarded();
-    if (board.commitMove()) this.updateChrome();
+    board.commitMove();
+    this.updateChrome();
     this.queueRender();
     this.persist();
     if (board.isSolved()) this.onSolved();

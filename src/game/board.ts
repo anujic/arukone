@@ -20,7 +20,8 @@ export class Board {
   /** Pair currently being drawn, or -1. */
   drawing = -1;
   /**
-   * Moves made so far: gestures that changed the board (a stroke or a tap-clear).
+   * Moves made so far: lines drawn from a letter. Continuing, cutting back or
+   * clearing a line is free; drawing it again from a letter is a new move.
    * null = not tracked (progress saved before move counting existed).
    */
   moves: number | null;
@@ -28,8 +29,8 @@ export class Board {
   private readonly letterAt: Int16Array;
   /** Removed (parts of) unfinished paths, waiting for takeDiscarded(). */
   private discarded: Discarded[] = [];
-  /** Paths at the start of the current gesture (see beginMove/commitMove). */
-  private before: string | null = null;
+  /** Pair whose line the current gesture started from a letter, or -1 (see beginMove/commitMove). */
+  private started = -1;
 
   constructor(puzzle: PuzzleDef, paths?: Coord[][], moves: number | null = 0) {
     this.puzzle = puzzle;
@@ -45,17 +46,17 @@ export class Board {
 
   /** Call when a gesture begins, before press. */
   beginMove(): void {
-    this.before = JSON.stringify(this.paths);
+    this.started = -1;
   }
 
   /**
-   * Call when the gesture ends (after end/tap). Counts one move if the
-   * board differs from how it was at beginMove. Returns true if it counted.
+   * Call when the gesture ends (after end/tap). Counts one move if the gesture
+   * started a line from a letter and left it on the board. Returns true if it counted.
    */
   commitMove(): boolean {
-    const before = this.before;
-    this.before = null;
-    if (before === null || before === JSON.stringify(this.paths)) return false;
+    const p = this.started;
+    this.started = -1;
+    if (p === -1 || this.paths[p].length < 2) return false;
     if (this.moves !== null) this.moves++;
     return true;
   }
@@ -90,6 +91,7 @@ export class Board {
     if (this.unfinished().includes(p)) this.discarded.push({ pair: p, path: this.paths[p], to: 0 });
     this.paths[p] = [c];
     this.drawing = p;
+    this.started = p;
     return true;
   }
 
