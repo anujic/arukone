@@ -13,8 +13,9 @@ A mobile-first web app for **Arukone**, the path-drawing logic puzzle. Connect e
 
 - **Drag from a letter** to draw a path to its partner, one cell at a time (up, down, left, right).
 - **Drag back** over your path to undo the last cells.
-- **Drag from the loose end** of an unfinished path to continue it.
-- **Tap a path** to clear it.
+- **Press an unfinished path** to jump back to that point, then drag on from there.
+- **Tap a free cell** next to the loose end to step into it. Tap one further away, or draw another path, and the unfinished path retracts.
+- **Tap a connected path** to clear it.
 - Paths can't cross each other or pass through other letters.
 - The puzzle is solved when all pairs are connected.
 
