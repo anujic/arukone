@@ -12,10 +12,17 @@ export class Board {
   paths: Coord[][];
   /** Pair currently being drawn, or -1. */
   drawing = -1;
+  /**
+   * Moves made so far: gestures that changed the board (a stroke or a tap-clear).
+   * null = not tracked (progress saved before move counting existed).
+   */
+  moves: number | null;
   /** cell → pair index of the letter on it, or -1. */
   private readonly letterAt: Int16Array;
+  /** Paths at the start of the current gesture (see beginMove/commitMove). */
+  private before: string | null = null;
 
-  constructor(puzzle: PuzzleDef, paths?: Coord[][]) {
+  constructor(puzzle: PuzzleDef, paths?: Coord[][], moves: number | null = 0) {
     this.puzzle = puzzle;
     this.size = puzzle.size;
     this.letterAt = new Int16Array(this.size * this.size).fill(-1);
@@ -24,6 +31,24 @@ export class Board {
       this.letterAt[p.b] = i;
     });
     this.paths = puzzle.pairs.map((_, i) => (paths?.[i] ? paths[i].slice() : []));
+    this.moves = moves;
+  }
+
+  /** Call when a gesture begins, before start/continueFrom. */
+  beginMove(): void {
+    this.before = JSON.stringify(this.paths);
+  }
+
+  /**
+   * Call when the gesture ends (after end/clearPath). Counts one move if the
+   * board differs from how it was at beginMove. Returns true if it counted.
+   */
+  commitMove(): boolean {
+    const before = this.before;
+    this.before = null;
+    if (before === null || before === JSON.stringify(this.paths)) return false;
+    if (this.moves !== null) this.moves++;
+    return true;
   }
 
   letterPair(c: Coord): number {

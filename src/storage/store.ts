@@ -8,6 +8,12 @@ export interface Progress {
   updatedAt: number;
   solvedAt?: number;
   solveTimeMs?: number;
+  /** Moves made (gestures that changed the board). Missing on saves from before move counting. */
+  moves?: number;
+  /** Set on solve: moves === number of pairs. */
+  perfect?: boolean;
+  /** Set on solve: points earned (see game/score.ts). */
+  points?: number;
 }
 
 export interface SaveFile {
@@ -92,6 +98,8 @@ export interface SizeStats {
   average?: number;
   /** Last 14 solve times, oldest first. */
   recent: number[];
+  perfect: number;
+  points: number;
 }
 
 export function statsFor(data: SaveFile, size: Size, now = Date.now()): SizeStats {
@@ -106,5 +114,12 @@ export function statsFor(data: SaveFile, size: Size, now = Date.now()): SizeStat
     best: times.length ? Math.min(...times) : undefined,
     average: times.length ? times.reduce((a, b) => a + b, 0) / times.length : undefined,
     recent: times.slice(-14),
+    perfect: solves.filter((s) => s.perfect).length,
+    points: solves.reduce((n, s) => n + (s.points ?? 0), 0),
   };
+}
+
+/** Points earned over all sizes. */
+export function totalPoints(data: SaveFile): number {
+  return Object.values(data.progress).reduce((n, p) => n + (p.solveTimeMs !== undefined ? (p.points ?? 0) : 0), 0);
 }

@@ -2,7 +2,16 @@ import { type Puzzle, type Size, SIZES } from '../core/types';
 import { Board } from '../game/board';
 import { Timer, formatTime } from '../game/timer';
 import { PuzzleSource } from '../game/source';
-import { type Progress, type SaveFile, clearSave, createSaver, loadSave, statsFor } from '../storage/store';
+import { idealMoves, isPerfect, scoreFor } from '../game/score';
+import {
+  type Progress,
+  type SaveFile,
+  clearSave,
+  createSaver,
+  loadSave,
+  statsFor,
+  totalPoints,
+} from '../storage/store';
 import { cellAt, createBoardSvg, renderBoard } from './board';
 import { ICONS } from './icons';
 
@@ -25,6 +34,9 @@ interface Gesture {
 
 const TAP_SLOP_PX = 8;
 const SOLVED_MSG = 'All pairs correctly connected. Fantastic!';
+const PERFECT_MSG = 'Perfect game! Every pair in one move.';
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+const fmtPoints = (n: number) => n.toLocaleString('en-GB');
 
 function h<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, html?: string): HTMLElementTagNameMap[K] {
   const el = document.createElement(tag);
@@ -61,6 +73,7 @@ export class App {
   private board: Board | null = null;
   private timer = new Timer();
   private replayMs = 0;
+  private replayMoves = 0;
   private gesture: Gesture | null = null;
   private renderQueued = false;
   private archiveFilter: Size | 'all' = 'all';
@@ -177,6 +190,7 @@ export class App {
         id: e.pointerId, x0: e.clientX, y0: e.clientY,
         moved: false, drawing: false, tapPair: -1, continued: false, changed: false,
       };
+      this.board.beginMove();
       if (this.board.start(c)) {
         g.drawing = true;
         this.queueRender();
@@ -223,6 +237,7 @@ export class App {
     if (g.drawing) board.end();
     const isTap = !cancel && !g.moved && !g.changed && g.tapPair >= 0;
     if (isTap && (!g.drawing || g.continued)) board.clearPath(g.tapPair);
+    if (board.commitMove()) this.updateChrome();
     this.queueRender();
     this.persist();
     if (board.isSolved()) this.onSolved();
@@ -240,6 +255,7 @@ export class App {
     const prog = this.progressOf(this.puzzle.id);
     prog.paths = this.board.paths.map((p) => p.slice());
     prog.elapsedMs = this.timer.ms;
+    prog.moves = this.board.moves ?? undefined;
     prog.updatedAt = Date.now();
     this.saver.schedule();
   }
@@ -256,11 +272,13 @@ export class App {
       this.timer = new Timer(0);
       this.mode = 'replay';
     } else if (prog.solveTimeMs !== undefined) {
-      this.board = new Board(puzzle, prog.paths);
+      this.board = new Board(puzzle, prog.paths, prog.moves ?? null);
       this.timer = new Timer(prog.solveTimeMs);
       this.mode = 'solved';
     } else {
-      this.board = new Board(puzzle, prog.paths);
+      // Progress from before move counting: only trackable if nothing was drawn yet.
+      const moves = prog.moves ?? (prog.paths.every((p) => !p?.length) ? 0 : null);
+      this.board = new Board(puzzle, prog.paths, moves);
       this.timer = new Timer(prog.elapsedMs);
       this.mode = 'play';
     }
@@ -295,7 +313,7 @@ export class App {
     this.generating = false;
     const puzzle: Puzzle = { ...def, number: ++this.data.counter, createdAt: Date.now() };
     this.data.puzzles[puzzle.id] = puzzle;
-    this.data.progress[puzzle.id] = { puzzleId: puzzle.id, paths: [], elapsedMs: 0, updatedAt: Date.now() };
+    this.data.progress[puzzle.id] = { puzzleId: puzzle.id, paths: [], elapsedMs: 0, moves: 0, updatedAt: Date.now() };
     this.mode = 'play';
     this.openPuzzle(puzzle);
   }
@@ -309,10 +327,14 @@ export class App {
       prog.elapsedMs = this.timer.ms;
       prog.solveTimeMs = this.timer.ms;
       prog.solvedAt = Date.now();
+      prog.moves = this.board.moves ?? undefined;
+      prog.perfect = isPerfect(prog.moves, this.puzzle.pairs.length);
+      prog.points = scoreFor(this.puzzle.size, prog.solveTimeMs, prog.perfect).total;
       this.mode = 'solved';
       this.saver.flush();
     } else if (this.mode === 'replay') {
       this.replayMs = this.timer.ms;
+      this.replayMoves = this.board.moves ?? 0;
       this.mode = 'replay-done';
     } else return;
     vibrate(30);
@@ -368,12 +390,14 @@ export class App {
       status = '<span class="spinner"></span>Generating puzzle…';
       cls += ' muted';
     } else if (solved) {
-      status = SOLVED_MSG;
+      status = this.solvedPerfect() ? PERFECT_MSG : SOLVED_MSG;
     } else if (m === 'replay') {
-      status = `Replay of #${this.puzzle?.number} · not counted`;
+      status = `Replay of #${this.puzzle?.number} · ${plural(this.board?.moves ?? 0, 'move')}`;
       cls += ' muted';
     } else if (this.puzzle) {
+      const moves = this.board?.moves ?? null;
       status = `#${this.puzzle.number} · ${this.puzzle.size}×${this.puzzle.size} · ${this.puzzle.pairs.length} pairs`;
+      if (moves !== null) status += ` · ${plural(moves, 'move')}`;
       cls += ' muted';
     }
     this.statusEl.className = cls;
@@ -388,6 +412,13 @@ export class App {
       b.setAttribute('aria-checked', String(on));
     }
     this.updateTimer();
+  }
+
+  /** Whether the solved game on screen (original or replay) was perfect. */
+  private solvedPerfect(): boolean {
+    if (!this.puzzle) return false;
+    if (this.mode === 'replay-done') return isPerfect(this.replayMoves, this.puzzle.pairs.length);
+    return this.mode === 'solved' && !!this.data.progress[this.puzzle.id]?.perfect;
   }
 
   // ---------------------------------------------------------------- screens
@@ -472,6 +503,12 @@ export class App {
           solved ? `✓ Solved in ${formatTime(prog!.solveTimeMs!)}` : `In progress · ${formatTime(live)}`,
         ),
       );
+      if (solved && (prog!.perfect || prog!.points !== undefined)) {
+        const extra = h('div', 'row-sub');
+        if (prog!.perfect) extra.append(h('span', 'perfect-mark', '★ Perfect'));
+        if (prog!.points !== undefined) extra.append(h('span', '', `${fmtPoints(prog!.points)} pts`));
+        info.append(extra);
+      }
       open.append(thumb, info);
       open.onclick = () => {
         this.openPuzzle(p);
@@ -518,6 +555,9 @@ export class App {
     el.append(tabs);
 
     const st = statsFor(this.data, this.statsSize);
+    const total = h('div', 'points-total');
+    total.append(h('strong', '', fmtPoints(totalPoints(this.data))), h('span', '', 'points, all sizes'));
+    el.append(total);
     const tiles = h('div', 'tiles');
     const tile = (label: string, value: string) => {
       const t = h('div', 'tile');
@@ -528,6 +568,8 @@ export class App {
     tile('Solved today', String(st.solvedToday));
     tile('Best time', st.best !== undefined ? formatTime(st.best) : '–');
     tile('Average time', st.average !== undefined ? formatTime(st.average) : '–');
+    tile('Perfect games', String(st.perfect));
+    tile('Points', fmtPoints(st.points));
     el.append(tiles);
 
     const chart = h('div', 'chart');
@@ -577,6 +619,9 @@ export class App {
     const time = isReplay ? this.replayMs : (prog?.solveTimeMs ?? 0);
     const st = statsFor(this.data, p.size);
     const newBest = !isReplay && st.solved > 1 && st.best === prog?.solveTimeMs;
+    const moves = isReplay ? this.replayMoves : prog?.moves;
+    const perfect = isPerfect(moves, p.pairs.length);
+    const score = isReplay ? undefined : scoreFor(p.size, time, perfect);
 
     const back = h('div', 'sheet-backdrop');
     back.onclick = (e) => e.target === back && this.closeSheet();
@@ -584,8 +629,20 @@ export class App {
     sheet.setAttribute('role', 'dialog');
     sheet.append(h('div', 'grabber'));
     sheet.append(h('div', 'sheet-time', formatTime(time)));
-    if (newBest) sheet.append(h('div', 'badge', 'New best!'));
-    if (isReplay) sheet.append(h('div', 'badge muted', 'Replay · not counted in stats'));
+    const badges = h('div', 'badges');
+    if (perfect) badges.append(h('div', 'badge perfect', '★ Perfect game'));
+    if (newBest) badges.append(h('div', 'badge', 'New best!'));
+    if (isReplay) badges.append(h('div', 'badge muted', 'Replay · not counted in stats'));
+    if (badges.childElementCount) sheet.append(badges);
+    // Points: the stored value is authoritative; score gives the breakdown.
+    if (score && prog?.points !== undefined) {
+      const pts = h('div', 'sheet-points');
+      pts.append(h('strong', '', `+${fmtPoints(prog.points)}`), h('span', '', ' points'));
+      const parts = [`${score.base} solve`, `${score.speed} speed`];
+      if (score.perfectBonus) parts.push(`${score.perfectBonus} perfect`);
+      pts.append(h('div', 'sheet-points-detail', parts.join(' + ')));
+      sheet.append(pts);
+    }
     const solvedAt = prog?.solvedAt ?? Date.now();
     sheet.append(
       h('div', 'sheet-meta', `Puzzle #${p.number} · ${p.size}×${p.size} · ${dayLabel(solvedAt)}`),
@@ -596,6 +653,7 @@ export class App {
       d.append(h('strong', '', v), h('span', '', l));
       sum.append(d);
     };
+    if (moves !== undefined) stat(`${moves} / ${idealMoves(p.pairs.length)}`, 'moves / ideal');
     stat(String(st.solved), `solved (${p.size}×${p.size})`);
     stat(st.best !== undefined ? formatTime(st.best) : '–', 'best time');
     if (isReplay && prog?.solveTimeMs !== undefined) stat(formatTime(prog.solveTimeMs), 'original time');

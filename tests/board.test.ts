@@ -126,6 +126,57 @@ describe('Board gestures', () => {
   });
 });
 
+describe('Move counting', () => {
+  /** One gesture the way the app does it. */
+  const stroke = (b: Board, from: number, ...to: number[]) => {
+    b.beginMove();
+    if (!b.start(from)) b.continueFrom(from);
+    for (const c of to) b.moveTo(c);
+    b.end();
+    return b.commitMove();
+  };
+  const tap = (b: Board, c: number) => {
+    b.beginMove();
+    const p = b.ownerOf(c);
+    if (b.start(c)) b.end();
+    b.clearPath(p);
+    return b.commitMove();
+  };
+
+  it('one stroke per pair = ideal move count', () => {
+    const b = new Board(puzzle);
+    stroke(b, 0, 2);
+    stroke(b, 3, 5);
+    stroke(b, 8, 6);
+    expect(b.isSolved()).toBe(true);
+    expect(b.moves).toBe(3);
+  });
+
+  it('redrawing, continuing and clearing each cost a move', () => {
+    const b = new Board(puzzle);
+    stroke(b, 0, 1); // unfinished
+    stroke(b, 1, 2); // continue from loose end
+    expect(b.moves).toBe(2);
+    expect(tap(b, 1)).toBe(true); // clear
+    stroke(b, 0, 2);
+    expect(b.moves).toBe(4);
+  });
+
+  it('gestures that change nothing are not moves', () => {
+    const b = new Board(puzzle);
+    expect(tap(b, 0)).toBe(false); // tap on a letter with no path
+    expect(tap(b, 4)).toBe(false); // tap on an empty cell
+    expect(stroke(b, 0, 1, 0)).toBe(false); // drag out and back, lifted on the letter
+    expect(b.moves).toBe(0);
+  });
+
+  it('untracked boards stay untracked', () => {
+    const b = new Board(puzzle, [[0, 1]], null);
+    stroke(b, 1, 2);
+    expect(b.moves).toBeNull();
+  });
+});
+
 describe('Timer', () => {
   it('pauses and resumes', () => {
     let t = 0;
