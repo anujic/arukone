@@ -1,3 +1,4 @@
+/** Share codes store positions in these lists: append only, never reorder. */
 export const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZÄÖÜ'.split('');
 
 /** Pair colours, modelled on the NZZ palette. Order matters little; picked per puzzle. */

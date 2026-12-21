@@ -54,6 +54,7 @@ What this means:
 3. **Confirmation sheet** (when "New puzzle" is pressed during an unfinished game, §2.13)
 4. **Archive screen**
 5. **Stats screen**
+6. **Shared puzzle screen** (from a link or import, §2.15)
 
 There is no help screen.
 
@@ -64,7 +65,7 @@ There is no help screen.
 - **Board:**
   - Square cells on a black background, thin grey grid lines, outer border.
   - The board fills the screen width minus a 16 px side margin.
-- **Hint button** (while playing, §2.14) with a small note on its cost. Once solved, **"Show results"** and **"Replay"** take its place, so the board never moves.
+- **Hint button** (while playing, §2.14) with a small note on its cost. Once solved, **"Show results"**, **"Replay"** and a share button take its place, so the board never moves.
 - **Size selector:** a compact segmented control below the board (`7×7 · 9×9 · 11×11`).
   - It sets the size used by the **next** "New puzzle".
   - It does not change the puzzle currently being played.
@@ -132,7 +133,7 @@ A bottom sheet that shows:
 - moves made against the ideal ("12 / 10"),
 - the puzzle number (#N, counted per device), its size and the date,
 - a short stats summary: puzzles solved, best time for this size,
-- buttons: **"New puzzle"** and **"Close"**.
+- buttons: **"New puzzle"**, **"Share puzzle"** and **"Close"**.
 
 ### 2.8 Archive
 - A list of every puzzle the user has started, newest first, grouped by day ("Today", "Yesterday", "12 Nov 2026"…).
@@ -146,6 +147,7 @@ A bottom sheet that shows:
   - **Solved:** opens a read-only view of the solved board, with a **"Replay"** button that restarts it from empty. A replay does not change the original solve time or stats.
 - Rows are built in chunks of 30 while scrolling, so the archive opens equally fast with thousands of puzzles.
 - A delete button removes an entry from the archive, after confirmation.
+- An import button at the top right opens a shared puzzle from a pasted link (§2.15).
 - A filter at the top limits the list by size: All / 7 / 9 / 11.
 
 ### 2.9 Stats
@@ -192,6 +194,14 @@ There is no streak. There is also a "Reset all data" option, which asks for conf
 - The button is disabled while nothing is connected, so a hint can't be wasted.
 - In replays, hints are free, since replays earn no points.
 - The solution is not stored: the solver finds it from the letters when needed (under 10 ms on a desktop).
+
+### 2.15 Sharing puzzles
+- After a solve, **"Share puzzle"** (results sheet, or the share icon under the board) copies a link: `<app url>#p=<code>`.
+- The code (`src/core/share.ts`, about 30–70 characters) holds the size, seed, letters, positions and colours, so links survive generator changes. It contains nothing about the player. The part after `#` is never sent to a server.
+- Opening a link shows a **start screen** with the size and number of pairs, but not the board. **"Play"** adds the puzzle to the archive and starts the timer. Leaving the screen adds nothing. A puzzle that is already in the archive is continued, or shown if solved.
+- A first-time visitor gets the shared puzzle only; no other puzzle is created before it.
+- Codes are checked: checksum, valid cells and letters, and exactly one solution that fills the board. Anything else shows a message.
+- **Which app opens:** Android opens the link in the installed app. iOS always opens links in the browser, whose archive is separate from the home screen app's. There, the start screen also offers "Copy link" and explains the **import** in the archive, which accepts a link, a message containing one, or a bare code.
 
 ### 2.10 Persistence
 - All data stays on the device: no accounts, no backend.
