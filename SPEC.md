@@ -1,4 +1,4 @@
-# Arukone — Web App Specification (v0.2, approved; implemented in v0.1)
+# Arukone — Web App Specification (v0.3: moves, perfect games, points)
 
 A mobile-first, installable web app for the Arukone path puzzle, visually modelled on the NZZ Arukone game. Puzzles are generated on the device, without limit, and every puzzle has exactly one solution.
 
@@ -37,10 +37,11 @@ What this means:
 ### 1.5 Feedback
 | State | Message in status pill |
 |---|---|
-| Playing | muted info: "#12 · 9×9 · 10 pairs" |
+| Playing | muted info: "#12 · 9×9 · 10 pairs · 3 moves" |
 | Generating | spinner + "Generating puzzle…" |
-| Replay | muted "Replay of #12 · not counted" |
+| Replay | muted "Replay of #12 · 3 moves" |
 | Solved | "All pairs correctly connected. Fantastic!" |
+| Solved, perfect (§2.12) | "Perfect game! Every pair in one move." |
 
 ---
 
@@ -116,7 +117,9 @@ Implementation notes:
 
 ### 2.7 Results sheet
 A bottom sheet that shows:
-- the solve time, and "New best!" when the time is a personal best for that size,
+- the solve time, a "★ Perfect game" badge for a perfect game, and "New best!" when the time is a personal best for that size,
+- the points earned, with their breakdown (solve + speed + perfect); not shown for replays,
+- moves made against the ideal ("12 / 10"),
 - the puzzle number (#N, counted per device), its size and the date,
 - a short stats summary: puzzles solved, best time for this size,
 - buttons: **"New puzzle"** and **"Close"**.
@@ -126,7 +129,8 @@ A bottom sheet that shows:
 - Each row shows:
   - the puzzle number and size,
   - a mini thumbnail of the board (the solved state, or the current progress),
-  - its status, either ✓ solved with its time, or "In progress" with the elapsed time.
+  - its status, either ✓ solved with its time, or "In progress" with the elapsed time,
+  - for solved puzzles: "★ Perfect" when perfect, and the points earned.
 - Tapping a row behaves differently by status:
   - **In progress:** opens the puzzle and resumes it.
   - **Solved:** opens a read-only view of the solved board, with a **"Replay"** button that restarts it from empty. A replay does not change the original solve time or stats.
@@ -142,9 +146,23 @@ Shown **per size**, using a size tabs control (default: the current size).
 | Solved today | count for the current local day |
 | Best time | fastest solve |
 | Average time | mean of all solve times |
+| Perfect games | count of solves with moves = ideal (§2.12) |
+| Points | sum of points earned at this size |
 | Recent times | small bar chart of the last 14 solve times |
 
+Above the tiles, the total points over all sizes is shown.
+
 There is no streak. There is also a "Reset all data" option, which asks for confirmation first.
+
+### 2.12 Moves, perfect games and points
+- A **move** is one gesture that changes the board: a stroke (drawing, redrawing, continuing or retracting a path) or a tap that clears a path. Gestures that leave the board unchanged (a tap on an empty cell, a drag that returns to where it started) are not moves. Back-and-forth within one stroke is not counted separately.
+- The **ideal** number of moves is the number of pairs: one stroke per pair.
+- A **perfect game** is a solve with moves = ideal. Splitting one path over two strokes, redrawing or clearing a path all make the game imperfect.
+- Moves are saved with progress. Progress saved before move counting existed, with paths already drawn, is "untracked": it shows no move count and cannot be perfect.
+- **Points** are given at solve time (not for replays) and stored with the solve. Formula (`src/game/score.ts`, tunable):
+  - `base` and `par` per size: 7×7 → 100 / 1:00, 9×9 → 200 / 2:00, 11×11 → 300 / 4:00.
+  - `speed = base × max(0, 1 − time / (2 × par))`: the full base at 0:00, half at par, nothing at 2 × par.
+  - `total = (base + speed) × 1.5` for a perfect game, otherwise `base + speed`.
 
 ### 2.10 Persistence
 - All data stays on the device: no accounts, no backend.
@@ -243,6 +261,9 @@ interface Progress {
   elapsedMs: number;
   solvedAt?: number;
   solveTimeMs?: number;
+  moves?: number;                    // gestures that changed the board (§2.12)
+  perfect?: boolean;                 // set on solve
+  points?: number;                   // set on solve
 }
 interface SaveFile {
   version: 1;
