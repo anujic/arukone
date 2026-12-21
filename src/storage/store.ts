@@ -8,7 +8,7 @@ export interface Progress {
   updatedAt: number;
   solvedAt?: number;
   solveTimeMs?: number;
-  /** Moves made (gestures that changed the board). Missing on saves from before move counting. */
+  /** Moves made (lines drawn from a letter). Missing on saves from before move counting. */
   moves?: number;
   /** Times the hint was used. Missing = never. */
   hints?: number;

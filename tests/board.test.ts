@@ -251,14 +251,35 @@ describe('Move counting', () => {
     expect(b.moves).toBe(3);
   });
 
-  it('redrawing, continuing and clearing each cost a move', () => {
+  it('continuing or cutting back an unfinished line is part of the same move', () => {
     const b = new Board(puzzle);
-    stroke(b, 0, 1); // unfinished
-    stroke(b, 1, 2); // continue from loose end
-    expect(b.moves).toBe(2);
-    expect(tap(b, 1)).toBe(true); // clear
+    stroke(b, 0, 1);
+    expect(stroke(b, 1, 4)).toBe(false); // continue from the loose end
+    expect(tap(b, 1)).toBe(false); // cut back
+    expect(tap(b, 4)).toBe(false); // step into the next cell
+    expect(tap(b, 1)).toBe(false);
+    expect(stroke(b, 2)).toBe(false); // step onto the partner letter
+    expect(b.isConnected(0)).toBe(true);
+    expect(b.moves).toBe(1);
+  });
+
+  it('drawing a line again costs a move, clearing it does not', () => {
+    const b = new Board(puzzle);
     stroke(b, 0, 2);
-    expect(b.moves).toBe(4);
+    expect(tap(b, 1)).toBe(false); // clear
+    expect(b.moves).toBe(1);
+    stroke(b, 0, 2); // draw again after clearing
+    expect(b.moves).toBe(2);
+    stroke(b, 2, 0); // draw again straight from the letter
+    expect(b.moves).toBe(3);
+  });
+
+  it('a line that was dropped for another one still counts', () => {
+    const b = new Board(puzzle);
+    stroke(b, 0, 1);
+    stroke(b, 3, 5); // drops the unfinished A
+    stroke(b, 0, 2);
+    expect(b.moves).toBe(3);
   });
 
   it('gestures that change nothing are not moves', () => {
