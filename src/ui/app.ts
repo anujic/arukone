@@ -684,7 +684,20 @@ export class App {
       return;
     }
     const result = resultOf(this.data.progress[puzzle.id], this.data.playerName);
-    await this.copy(shareLink(new URL(import.meta.env.BASE_URL, location.href).href, puzzle, result));
+    await this.share(shareLink(new URL(import.meta.env.BASE_URL, location.href).href, puzzle, result));
+  }
+
+  /** The system's share menu (WhatsApp, Instagram, Copy…), or just copy where there is none. */
+  private async share(url: string) {
+    if (!navigator.share) return this.copy(url);
+    try {
+      // Only the link: with a text, "Copy" in the menu may copy both.
+      await navigator.share({ url });
+    } catch (e) {
+      // AbortError: menu closed without sharing. InvalidStateError: menu already open (double tap).
+      const name = e instanceof DOMException ? e.name : '';
+      if (name !== 'AbortError' && name !== 'InvalidStateError') await this.copy(url);
+    }
   }
 
   /** Ask for the name friends see: before the first share, or to change it later. */
@@ -702,7 +715,7 @@ export class App {
     input.setAttribute('autocomplete', 'nickname');
     input.spellcheck = false;
     input.enterKeyHint = 'done';
-    const save = h('button', 'pill primary', sharing ? 'Save and copy link' : 'Save');
+    const save = h('button', 'pill primary', sharing ? 'Save and share' : 'Save');
     const other = h('button', 'pill', sharing ? 'Share without a name' : 'Cancel');
     other.type = 'button';
     const done = (name: string) => {

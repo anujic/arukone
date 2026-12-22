@@ -197,7 +197,7 @@ There is no streak. There is also a "Reset all data" option, which asks for conf
 - The solution is not stored: the solver finds it from the letters when needed (under 10 ms on a desktop).
 
 ### 2.15 Sharing puzzles
-- After a solve, **"Share puzzle"** (results sheet, or the share icon under the board) copies a link: `<app url>#p=<puzzle code>.<result code>.<name>`.
+- After a solve, **"Share puzzle"** (results sheet, or the share icon under the board) opens the system's share menu (WhatsApp, Instagram, Messages, Copy…) with a link: `<app url>#p=<puzzle code>.<result code>.<name>`. Where the browser has no share menu, the link is copied. Only the link is shared, without a text.
 - The puzzle code (`src/core/share.ts`, about 30–70 characters) holds the size, seed, letters, positions and colours, so links survive generator changes. The result code (12 characters) holds the sharer's time, moves, points, perfect game and hint use. The part after `#` is never sent to a server.
 - **Name:** before the first share, the app asks which name friends should see. It is optional ("Share without a name"), can be changed or removed at the bottom of the stats screen, and is stored on the device and in the links only. At most 20 characters, on one line.
 - Names from links are untrusted: they are cleaned (`cleanName`) and only ever shown as plain text. A damaged name is dropped and the result kept.
