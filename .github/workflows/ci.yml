@@ -1,0 +1,33 @@
+name: CI
+
+# Checks pull requests before they are merged. Pushes to main are tested by deploy.yml.
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A new push to the same pull request replaces the run before it.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Tests and build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Unit tests
+        run: npm test
+      # Also type-checks, which the tests don't. Runs even if a test failed, to show both results.
+      - name: Type check and build
+        if: ${{ !cancelled() }}
+        run: npm run build

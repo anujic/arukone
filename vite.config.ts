@@ -34,5 +34,9 @@ export default defineConfig({
     }),
   ],
   worker: { format: 'es' },
-  test: { include: ['tests/**/*.test.ts'] },
+  test: {
+    include: ['tests/**/*.test.ts'],
+    // Generating puzzles takes several seconds on CI machines; the default of 5 s is too tight.
+    testTimeout: 60_000,
+  },
 });
