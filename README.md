@@ -43,6 +43,10 @@ docker compose run --rm dev npm install <pkg>                  # add a dependenc
 docker compose run --rm dev npx vite-node scripts/bench.ts 9 20  # benchmark the generator
 ```
 
+## Continuous integration
+
+The workflow in `.github/workflows/ci.yml` runs the unit tests, the type check and the build on every pull request.
+
 ## Deployment (GitHub Pages)
 
 The workflow in `.github/workflows/deploy.yml` tests, builds and deploys the app on every push to `main`. You can also run it by hand from the **Actions** tab.
