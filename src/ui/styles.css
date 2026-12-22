@@ -283,7 +283,10 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .points-total { display: flex; align-items: baseline; justify-content: center; gap: 6px; padding: 4px 16px 0; }
 .points-total strong { font-size: 22px; color: var(--accent); font-variant-numeric: tabular-nums; }
 .points-total span { color: var(--muted); font-size: 13px; }
-.chart { padding: 0 16px; flex: 1; min-height: 0; }
+/* Scrolls on small phones instead of letting the parts overlap. */
+.screen.stats { overflow-y: auto; }
+.stats > * { flex-shrink: 0; }
+.chart { padding: 0 16px; flex: 1 0 auto; }
 .bars {
   display: flex;
   height: 120px;
@@ -313,7 +316,7 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .shared-text { color: var(--muted); font-size: 15px; line-height: 1.45; margin: 18px 0 24px; }
 .shared-app { margin-top: 32px; padding: 18px 16px 16px; border-radius: 14px; background: var(--surface); }
 .shared-app p { color: var(--muted); font-size: 14px; line-height: 1.45; margin: 6px 0 14px; }
-.import-input {
+.text-input {
   width: 100%;
   height: 48px;
   padding: 0 14px;
@@ -326,7 +329,7 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   user-select: text;
   -webkit-user-select: text;
 }
-.import-input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+.text-input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
 .import-error { min-height: 20px; margin: 8px 0 12px; font-size: 13px; color: #ff8a80; }
 .toast {
   position: fixed;
@@ -345,6 +348,65 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   z-index: 20;
 }
 .toast.on { opacity: 1; }
+
+/* ---------- comparison with a friend ---------- */
+.versus-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 4px 16px 8px;
+  text-align: center;
+}
+/* Auto margins centre the content, but still let it scroll on tiny screens. */
+.versus-body > :first-child { margin-top: auto; }
+.versus-body > :last-child { margin-bottom: auto; }
+.versus-board { width: min(46vw, 24vh, 220px); height: min(46vw, 24vh, 220px); }
+@media (max-height: 680px) {
+  .versus-board { width: 17vh; height: 17vh; }
+  .versus-title { margin: 8px 0 10px; }
+  .versus-row { padding: 7px 0; }
+}
+.versus-board text { font-weight: 700; }
+.versus-meta { color: var(--muted); font-size: 13px; margin-top: 10px; }
+.versus-title { margin: 14px 0 16px; }
+.versus-title h2 { overflow-wrap: anywhere; font-size: 34px; line-height: 1.15; margin: 0; }
+.versus-title p { color: var(--muted); font-size: 15px; margin: 4px 0 0; }
+.versus-players { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; width: 100%; }
+.versus-player { padding: 12px 6px 10px; border-radius: 16px; background: var(--surface); border: 2px solid transparent; }
+.versus-player.won { border-color: var(--accent); }
+.versus-name { font-size: 14px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.versus-time { font-size: 38px; line-height: 1.2; font-weight: 700; font-variant-numeric: tabular-nums; }
+.versus-player.won .versus-time { color: var(--accent); }
+.versus-star { min-height: 18px; font-size: 13px; line-height: 18px; font-weight: 600; color: #f2c94c; }
+.versus-rows { width: 100%; margin-top: 8px; }
+.versus-row {
+  display: grid;
+  grid-template-columns: 1fr 1.2fr 1fr;
+  align-items: baseline;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--line);
+}
+.versus-row:last-child { border-bottom: 0; }
+.versus-row strong { font-size: 17px; font-variant-numeric: tabular-nums; }
+.versus-row .won { color: var(--accent); }
+.versus-row span { color: var(--muted); font-size: 13px; }
+
+/* ---------- name for sharing ---------- */
+.name-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  font-size: 14px;
+  text-align: left;
+}
+.name-row span { color: var(--muted); flex: none; }
+.name-row strong { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.name-row .name-edit { color: var(--accent); }
+.name-form { display: flex; flex-direction: column; gap: 10px; padding: 12px 16px 16px; }
 
 /* ---------- results sheet ---------- */
 .sheet-backdrop {
@@ -401,3 +463,9 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .sheet-stats div { display: flex; flex-direction: column; gap: 2px; }
 .sheet-stats strong { font-size: 18px; font-variant-numeric: tabular-nums; }
 .sheet-stats span { font-size: 12px; color: var(--muted); }
+
+/* A sheet with a text field sits at the top, clear of the keyboard. */
+.sheet-backdrop.top { align-items: flex-start; padding: calc(env(safe-area-inset-top) + 60px) 16px 0; }
+.top .sheet { border-radius: 20px; padding: 22px 0 0; transform: translateY(-16px); opacity: 0; transition: transform 0.2s ease-out, opacity 0.2s; }
+.top.open .sheet { transform: none; opacity: 1; }
+.top .grabber { display: none; }

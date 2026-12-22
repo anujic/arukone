@@ -1,8 +1,9 @@
 import { type Coord, type Puzzle, type PuzzleDef, type Size, SIZES } from '../core/types';
-import { decodePuzzle, findCode, shareLink } from '../core/share';
+import { NAME_MAX, type Shared, type SharedResult, cleanName, readShare, shareLink } from '../core/share';
 import { checkPaths, solutionOf } from '../core/hint';
 import { Board } from '../game/board';
 import { Hint } from '../game/hint';
+import { compareResults, resultOf } from '../game/versus';
 import { Timer, formatTime } from '../game/timer';
 import { PuzzleSource } from '../game/source';
 import { idealMoves, isPerfect, scoreFor } from '../game/score';
@@ -12,8 +13,11 @@ import { cellAt, createBoardSvg, renderBoard, renderFx, renderHint } from './boa
 import { type Fx, createFx, fxDone } from './fx';
 import { ICONS } from './icons';
 
-/** shared: a puzzle from a link, before it is started, or the form to paste one. */
-type Screen = 'game' | 'archive' | 'stats' | 'shared';
+/**
+ * shared: a puzzle from a link, before it is started, or the form to paste one.
+ * versus: my result against the friend's who shared the puzzle.
+ */
+type Screen = 'game' | 'archive' | 'stats' | 'shared' | 'versus';
 /** loading: generating; play: in progress; solved: read-only solved view; replay(-done): unscored replay. */
 type Mode = 'loading' | 'play' | 'solved' | 'replay' | 'replay-done';
 
@@ -39,10 +43,17 @@ const PERFECT_MSG = 'Perfect game! Every pair in one move.';
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 const fmtPoints = (n: number) => n.toLocaleString('en-GB');
 
-function h<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, html?: string): HTMLElementTagNameMap[K] {
+function h<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string): HTMLElementTagNameMap[K] {
   const el = document.createElement(tag);
   if (cls) el.className = cls;
-  if (html !== undefined) el.innerHTML = html;
+  if (text !== undefined) el.textContent = text;
+  return el;
+}
+
+/** Like h, but with markup, such as our own icons. Never pass text from a link or an input. */
+function hi<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, html: string): HTMLElementTagNameMap[K] {
+  const el = h(tag, cls);
+  el.innerHTML = html;
   return el;
 }
 
@@ -110,6 +121,7 @@ export class App {
   private archiveEl!: HTMLElement;
   private statsEl!: HTMLElement;
   private sharedEl!: HTMLElement;
+  private versusEl!: HTMLElement;
   private toastEl!: HTMLElement;
   private toastTimer = 0;
   /** Adds archive rows while scrolling. */
@@ -141,9 +153,10 @@ export class App {
     this.archiveEl = h('section', 'screen');
     this.statsEl = h('section', 'screen');
     this.sharedEl = h('section', 'screen shared');
+    this.versusEl = h('section', 'screen versus');
     this.toastEl = h('div', 'toast');
     this.toastEl.setAttribute('role', 'status');
-    root.append(this.gameEl, this.archiveEl, this.statsEl, this.sharedEl, this.toastEl);
+    root.append(this.gameEl, this.archiveEl, this.statsEl, this.sharedEl, this.versusEl, this.toastEl);
     this.bindGlobal();
     this.showScreen('game');
 
@@ -161,10 +174,10 @@ export class App {
   private buildGame() {
     const el = h('section', 'screen game');
     const top = h('header', 'topbar');
-    const archiveBtn = h('button', 'icon-btn', ICONS.archive);
+    const archiveBtn = hi('button', 'icon-btn', ICONS.archive);
     archiveBtn.setAttribute('aria-label', 'Archive');
     archiveBtn.onclick = () => this.showScreen('archive');
-    const statsBtn = h('button', 'icon-btn', ICONS.stats);
+    const statsBtn = hi('button', 'icon-btn', ICONS.stats);
     statsBtn.setAttribute('aria-label', 'Stats');
     statsBtn.onclick = () => this.showScreen('stats');
     top.append(archiveBtn, h('h1', '', 'Arukone'), statsBtn);
@@ -193,7 +206,7 @@ export class App {
     // One slot under the board: hint while playing, results and replay once solved.
     const slot = h('div', 'board-actions');
     this.hintBox = h('div', 'hint-box');
-    this.hintBtn = h('button', 'pill hint-btn', `${ICONS.bulb}Hint`);
+    this.hintBtn = hi('button', 'pill hint-btn', `${ICONS.bulb}Hint`);
     this.hintNote = h('div', 'hint-note');
     this.hintBox.append(this.hintBtn, this.hintNote);
     this.bindHintButton();
@@ -206,7 +219,7 @@ export class App {
     this.resultsBtn.onclick = () => this.showResults();
     this.replayBtn = h('button', 'pill', 'Replay');
     this.replayBtn.onclick = () => this.puzzle && this.openPuzzle(this.puzzle, true);
-    const shareBtn = h('button', 'pill share-btn', ICONS.share);
+    const shareBtn = hi('button', 'pill share-btn', ICONS.share);
     shareBtn.setAttribute('aria-label', 'Share puzzle');
     shareBtn.onclick = () => void this.sharePuzzle();
     this.solvedRow.append(this.resultsBtn, this.replayBtn, shareBtn);
@@ -498,7 +511,9 @@ export class App {
     this.updateChrome();
     this.updateTimer();
     setTimeout(() => {
-      if (this.screen === 'game' && (this.mode === 'solved' || this.mode === 'replay-done')) this.showResults();
+      if (this.screen !== 'game') return;
+      if (this.mode === 'solved' && this.puzzle?.challenge) this.showVersus();
+      else if (this.mode === 'solved' || this.mode === 'replay-done') this.showResults();
     }, 900);
   }
 
@@ -630,6 +645,7 @@ export class App {
     this.archiveEl.hidden = s !== 'archive';
     this.statsEl.hidden = s !== 'stats';
     this.sharedEl.hidden = s !== 'shared';
+    this.versusEl.hidden = s !== 'versus';
     if (s === 'archive') this.renderArchive();
     else this.clearArchive();
     if (s === 'stats') this.renderStats();
@@ -641,7 +657,7 @@ export class App {
 
   private subHeader(title: string, action?: HTMLElement): HTMLElement {
     const top = h('header', 'topbar');
-    const back = h('button', 'icon-btn', ICONS.back);
+    const back = hi('button', 'icon-btn', ICONS.back);
     back.setAttribute('aria-label', 'Back');
     back.onclick = () => this.showScreen('game');
     top.append(back, h('h1', '', title), action ?? h('span', 'icon-btn spacer'));
@@ -661,8 +677,56 @@ export class App {
   // ---------------------------------------------------------------- sharing
 
   private async sharePuzzle() {
-    if (!this.puzzle) return;
-    await this.copy(shareLink(new URL(import.meta.env.BASE_URL, location.href).href, this.puzzle));
+    const { puzzle } = this;
+    if (!puzzle) return;
+    if (this.data.playerName === undefined) {
+      this.askName(true);
+      return;
+    }
+    const result = resultOf(this.data.progress[puzzle.id], this.data.playerName);
+    await this.copy(shareLink(new URL(import.meta.env.BASE_URL, location.href).href, puzzle, result));
+  }
+
+  /** Ask for the name friends see: before the first share, or to change it later. */
+  private askName(sharing: boolean) {
+    this.closeSheet();
+    const sheet = this.createSheet();
+    const title = sharing ? 'What should friends see?' : 'Your name';
+    sheet.setAttribute('aria-label', title);
+    const form = h('form', 'name-form');
+    const input = h('input', 'text-input');
+    input.placeholder = 'Name or nickname';
+    input.setAttribute('aria-label', 'Name or nickname');
+    input.value = this.data.playerName ?? '';
+    input.maxLength = NAME_MAX;
+    input.setAttribute('autocomplete', 'nickname');
+    input.spellcheck = false;
+    input.enterKeyHint = 'done';
+    const save = h('button', 'pill primary', sharing ? 'Save and copy link' : 'Save');
+    const other = h('button', 'pill', sharing ? 'Share without a name' : 'Cancel');
+    other.type = 'button';
+    const done = (name: string) => {
+      this.data.playerName = cleanName(name);
+      void this.saver.flush();
+      this.dismissSheet();
+      if (this.screen === 'stats') this.renderStats();
+      if (this.screen === 'versus') this.showVersus();
+      if (sharing) void this.sharePuzzle();
+    };
+    form.onsubmit = (e) => {
+      e.preventDefault();
+      done(input.value);
+    };
+    other.onclick = () => (sharing ? done('') : this.dismissSheet());
+    form.append(input, save, other);
+    sheet.append(
+      h('div', 'sheet-title', title),
+      h('p', 'sheet-text', 'Your name is added to the links you share, next to your result. Anyone with the link can see it.'),
+      form,
+    );
+    // At the top, where the keyboard can't cover it.
+    this.openSheet(sheet).classList.add('top');
+    input.focus();
   }
 
   private async copy(link: string) {
@@ -692,9 +756,9 @@ export class App {
   /** The app was opened with a shared puzzle: show it, but don't start it. */
   private openLink() {
     if (!this.hasLink()) return;
-    const def = decodePuzzle(findCode(location.hash) ?? '');
+    const share = readShare(location.hash);
     this.showScreen('shared');
-    if (def) this.renderShared(def);
+    if (share) this.renderShared(share);
     else this.renderBrokenLink();
   }
 
@@ -702,7 +766,7 @@ export class App {
     this.showScreen('shared');
     const body = this.sharedBody('Import puzzle');
     const form = h('form', 'import-form');
-    const input = h('input', 'import-input');
+    const input = h('input', 'text-input import-input');
     input.placeholder = 'Paste link here';
     input.setAttribute('aria-label', 'Link to a shared puzzle');
     input.autocomplete = 'off';
@@ -714,8 +778,8 @@ export class App {
     form.append(input, error, open);
     form.onsubmit = (e) => {
       e.preventDefault();
-      const def = decodePuzzle(findCode(input.value) ?? '');
-      if (def) this.renderShared(def);
+      const share = readShare(input.value);
+      if (share) this.renderShared(share);
       else error.textContent = input.value.trim() ? 'This is not a complete Arukone link.' : 'Paste a link first.';
     };
     input.oninput = () => (error.textContent = '');
@@ -730,10 +794,15 @@ export class App {
   }
 
   /** Start screen of a shared puzzle. The board stays hidden, since the timer is not running yet. */
-  private renderShared(def: PuzzleDef) {
+  private renderShared({ puzzle: def, result }: Shared) {
     const body = this.sharedBody('Shared puzzle');
     const known = this.data.puzzles[def.id];
-    const solvedIn = known && this.data.progress[def.id]?.solveTimeMs;
+    const mine = known && resultOf(this.data.progress[def.id]);
+    const solvedIn = mine?.timeMs;
+    // My own link, opened again: nothing to compare.
+    const challenge = result && result.timeMs !== solvedIn ? result : undefined;
+    const compare = mine && challenge;
+    const friend = challenge?.name;
     body.append(
       h('div', 'shared-title', `${def.size}×${def.size}`),
       h('div', 'shared-meta', `${def.pairs.length} pairs`),
@@ -741,25 +810,100 @@ export class App {
         'p',
         'shared-text',
         solvedIn !== undefined
-          ? `You already solved this puzzle in ${formatTime(solvedIn)}.`
+          ? `You already solved this puzzle in ${formatTime(solvedIn)}.${compare ? ` See how ${friend ?? 'your friend'} did!` : ''}`
           : known
-            ? 'You already started this puzzle.'
-            : 'A friend sent you this puzzle. The timer starts when you press Play.',
+            ? `You already started this puzzle.${challenge ? ` Solve it to see how you compare with ${friend ?? 'your friend'}.` : ''}`
+            : challenge
+              ? `${friend ?? 'A friend'} solved this puzzle. Solve it too and see how you compare! The timer starts when you press Play.`
+              : 'A friend sent you this puzzle. The timer starts when you press Play.',
       ),
     );
-    const play = h('button', 'pill primary', solvedIn !== undefined ? 'Show puzzle' : known ? 'Continue' : 'Play');
-    play.onclick = () => this.jumpTo(this.data.puzzles[def.id] ?? this.addPuzzle(def));
+    const play = h('button', 'pill primary', compare ? 'Compare results' : solvedIn !== undefined ? 'Show puzzle' : known ? 'Continue' : 'Play');
+    play.onclick = () => {
+      const puzzle = this.data.puzzles[def.id] ?? this.addPuzzle(def);
+      if (challenge) {
+        puzzle.challenge = challenge;
+        this.saver.touch(puzzle.id);
+      }
+      this.jumpTo(puzzle);
+      if (compare) this.showVersus();
+    };
     body.append(play);
     if (!inIosBrowser()) return;
     const box = h('div', 'shared-app');
     const copy = h('button', 'pill', 'Copy link');
-    copy.onclick = () => void this.copy(shareLink(location.href, def));
+    copy.onclick = () => void this.copy(shareLink(location.href, def, result));
     box.append(
       h('strong', '', 'Arukone on your home screen?'),
       h('p', '', 'To play it there, copy the link, open the app, go to the archive and tap the import button at the top right.'),
       copy,
     );
     body.append(box);
+  }
+
+  /** Full-screen comparison with the friend who shared the puzzle. Made to be screenshotted. */
+  private showVersus() {
+    const { puzzle } = this;
+    const friend = puzzle?.challenge;
+    const me = puzzle && resultOf(this.data.progress[puzzle.id]);
+    if (!puzzle || !friend || !me) return;
+    this.showScreen('versus');
+    const c = compareResults(me, friend);
+    const myName = this.data.playerName || 'You';
+    const friendName = friend.name ?? 'Your friend';
+    const won = (side: number, value: number) => (value === side ? ' won' : '');
+
+    const body = h('div', 'versus-body');
+    // Letters only: a screenshot must not give the solution away.
+    const board = createBoardSvg('thumb versus-board');
+    renderBoard(board, puzzle, []);
+    const margin =
+      c.winner && c.points
+        ? `by ${plural(Math.abs(me.points! - friend.points!), 'point')}`
+        : c.winner
+          ? `${formatTime(Math.abs(Math.floor(me.timeMs / 1000) - Math.floor(friend.timeMs / 1000)) * 1000)} faster`
+          : 'Same points, same time';
+    const title = h('div', 'versus-title');
+    title.append(
+      h('h2', '', c.winner ? `${c.winner > 0 ? myName : friendName} won!` : 'It’s a tie!'),
+      h('p', '', margin),
+    );
+
+    const players = h('div', 'versus-players');
+    const player = (name: string, r: SharedResult, side: number) => {
+      const card = h('div', `versus-player${won(side, c.winner)}`);
+      card.append(h('div', 'versus-name', name), h('div', 'versus-time', formatTime(r.timeMs)));
+      card.append(h('div', 'versus-star', r.perfect ? '★ Perfect game' : ''));
+      return card;
+    };
+    players.append(player(myName, me, 1), player(friendName, friend, -1));
+
+    const rows = h('div', 'versus-rows');
+    const row = (label: string, mine: string, theirs: string, better: number) => {
+      const el = h('div', 'versus-row');
+      el.append(h('strong', won(1, better), mine), h('span', '', label), h('strong', won(-1, better), theirs));
+      rows.append(el);
+    };
+    const show = (n: number | undefined, f: (n: number) => string = String) => (n === undefined ? '–' : f(n));
+    const ideal = idealMoves(puzzle.pairs.length);
+    row('Points', show(me.points, fmtPoints), show(friend.points, fmtPoints), c.points);
+    row(`Moves (ideal ${ideal})`, show(me.moves), show(friend.moves), c.moves);
+    row('Hint', me.hinted ? 'Used' : 'None', friend.hinted ? 'Used' : 'None', c.hint);
+
+    body.append(board, h('div', 'versus-meta', `${puzzle.size}×${puzzle.size} · ${puzzle.pairs.length} pairs`), title, players, rows);
+
+    const next = h('button', 'pill primary', 'New puzzle');
+    next.onclick = () => {
+      this.showScreen('game');
+      void this.newPuzzle();
+    };
+    const share = h('button', 'pill', 'Share my result');
+    share.onclick = () => void this.sharePuzzle();
+    const actions = h('div', 'actions');
+    const buttons = h('div', 'pill-row');
+    buttons.append(share, next);
+    actions.append(buttons);
+    this.versusEl.replaceChildren(this.subHeader('Arukone'), body, actions);
   }
 
   private renderBrokenLink() {
@@ -779,7 +923,7 @@ export class App {
     const el = this.archiveEl;
     this.clearArchive();
     el.className = 'screen archive';
-    const importBtn = h('button', 'icon-btn', ICONS.import);
+    const importBtn = hi('button', 'icon-btn', ICONS.import);
     importBtn.setAttribute('aria-label', 'Import a shared puzzle');
     importBtn.onclick = () => this.showImport();
     el.append(this.subHeader('Archive', importBtn));
@@ -860,7 +1004,7 @@ export class App {
     }
     open.append(thumb, info);
     open.onclick = () => this.jumpTo(p);
-    const del = h('button', 'icon-btn del', ICONS.trash);
+    const del = hi('button', 'icon-btn del', ICONS.trash);
     del.setAttribute('aria-label', `Delete puzzle #${p.number}`);
     del.onclick = () => {
       if (!confirm(`Delete puzzle #${p.number}? This cannot be undone.`)) return;
@@ -962,7 +1106,10 @@ export class App {
       this.renderStats();
     };
     const foot = h('footer', 'actions');
-    foot.append(reset);
+    const nameRow = h('button', 'name-row');
+    nameRow.append(h('span', '', 'Name for sharing'), h('strong', '', this.data.playerName || 'Not set'), h('span', 'name-edit', 'Change'));
+    nameRow.onclick = () => this.askName(false);
+    foot.append(nameRow, reset);
     el.append(foot);
   }
 
@@ -1023,7 +1170,13 @@ export class App {
     share.onclick = () => void this.sharePuzzle();
     const row = h('div', 'pill-row');
     row.append(share, close);
-    actions.append(next, row);
+    actions.append(next);
+    if (!isReplay && p.challenge) {
+      const versus = h('button', 'pill', `Compare with ${p.challenge.name ?? 'your friend'}`);
+      versus.onclick = () => this.showVersus();
+      actions.append(versus);
+    }
+    actions.append(row);
     sheet.append(actions);
     this.openSheet(sheet);
   }

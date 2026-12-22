@@ -22,6 +22,8 @@ export interface SaveFile {
   version: 1;
   current?: string;
   selectedSize: Size;
+  /** Name shown to friends in shared links. Missing = never asked, '' = shares without a name. */
+  playerName?: string;
   counter: number;
   puzzles: Record<string, Puzzle>;
   progress: Record<string, Progress>;

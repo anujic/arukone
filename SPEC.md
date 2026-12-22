@@ -55,6 +55,7 @@ What this means:
 4. **Archive screen**
 5. **Stats screen**
 6. **Shared puzzle screen** (from a link or import, §2.15)
+7. **Comparison screen** (after solving a friend's puzzle, §2.16)
 
 There is no help screen.
 
@@ -196,12 +197,25 @@ There is no streak. There is also a "Reset all data" option, which asks for conf
 - The solution is not stored: the solver finds it from the letters when needed (under 10 ms on a desktop).
 
 ### 2.15 Sharing puzzles
-- After a solve, **"Share puzzle"** (results sheet, or the share icon under the board) copies a link: `<app url>#p=<code>`.
-- The code (`src/core/share.ts`, about 30–70 characters) holds the size, seed, letters, positions and colours, so links survive generator changes. It contains nothing about the player. The part after `#` is never sent to a server.
+- After a solve, **"Share puzzle"** (results sheet, or the share icon under the board) copies a link: `<app url>#p=<puzzle code>.<result code>.<name>`.
+- The puzzle code (`src/core/share.ts`, about 30–70 characters) holds the size, seed, letters, positions and colours, so links survive generator changes. The result code (12 characters) holds the sharer's time, moves, points, perfect game and hint use. The part after `#` is never sent to a server.
+- **Name:** before the first share, the app asks which name friends should see. It is optional ("Share without a name"), can be changed or removed at the bottom of the stats screen, and is stored on the device and in the links only. At most 20 characters, on one line.
+- Names from links are untrusted: they are cleaned (`cleanName`) and only ever shown as plain text. A damaged name is dropped and the result kept.
 - Opening a link shows a **start screen** with the size and number of pairs, but not the board. **"Play"** adds the puzzle to the archive and starts the timer. Leaving the screen adds nothing. A puzzle that is already in the archive is continued, or shown if solved.
 - A first-time visitor gets the shared puzzle only; no other puzzle is created before it.
+- Links without a result (from before it existed) still work, and older app versions still open links with one. A damaged result is ignored; the puzzle opens without a comparison.
 - Codes are checked: checksum, valid cells and letters, and exactly one solution that fills the board. Anything else shows a message.
 - **Which app opens:** Android opens the link in the installed app. iOS always opens links in the browser, whose archive is separate from the home screen app's. There, the start screen also offers "Copy link" and explains the **import** in the archive, which accepts a link, a message containing one, or a bare code.
+
+### 2.16 Comparison with a friend
+- After solving a puzzle that came with a friend's result, a **full-screen comparison** opens instead of the results sheet. It is meant to be screenshotted.
+- It shows both times, perfect games, points, moves and hint use side by side, with the better value highlighted, and who won. Both sides use the players' names; without a name they are "You" and "Your friend".
+- **More points win.** With equal or unknown points, the faster time (in whole seconds) wins; otherwise it is a tie.
+- The board is shown with its letters only, so a screenshot doesn't give the solution away.
+- The friend's time is not shown before the puzzle is solved; the start screen only says that there is a result to compare with.
+- Buttons: "New puzzle" and "Share my result" (a link with one's own result, so the friend can compare too). Later, it can be reopened from the results sheet with "Compare with your friend".
+- Opening a friend's link for a puzzle that is already solved goes straight to the comparison. One's own link does not.
+- Replays never change the comparison.
 
 ### 2.10 Persistence
 - All data stays on the device: no accounts, no backend.
@@ -209,7 +223,7 @@ There is no streak. There is also a "Reset all data" option, which asks for conf
   - the current puzzle,
   - its board progress,
   - its elapsed time,
-  - the selected size.
+  - the selected size and the name for sharing.
 - Closing and reopening the app restores exactly where the user left off.
 - Puzzles live in **IndexedDB**, one record each, so the archive can grow to many thousands and a move only rewrites one record.
 - Changes are first written to a small **journal** in localStorage (synchronous), which is removed once the database write is done. If the app is killed in between, the next start applies the journal.
@@ -300,6 +314,7 @@ interface Puzzle {
   size: 7 | 9 | 11;
   pairs: { letter: string; color: string; a: Coord; b: Coord }[];
   createdAt: number;                 // epoch ms
+  challenge?: SharedResult;          // the sharer's result (§2.16)
 }
 interface Progress {
   puzzleId: string;
