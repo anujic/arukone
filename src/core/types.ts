@@ -1,3 +1,5 @@
+import type { SharedResult } from './share';
+
 /** Cell index = row * size + col. */
 export type Coord = number;
 
@@ -24,6 +26,8 @@ export interface Puzzle extends PuzzleDef {
   /** Per-device running number (#N). */
   number: number;
   createdAt: number;
+  /** Result of the friend who shared this puzzle. */
+  challenge?: SharedResult;
 }
 
 export const rowOf = (c: Coord, size: number) => Math.floor(c / size);
